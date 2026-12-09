@@ -2,7 +2,7 @@
 """飞书群与外网场景开关（不走流程参数）。
 
 新场景只改 ``FEISHU_BY_DEMAND`` 一条：群聊名 + 最早邮件日；
-群凭据写在 ``FEISHU_GROUPS``。
+群凭据写在 ``FEISHU_GROUPS``。键为 DEMAND（「部门-号」，如 ``FZ-84``）。
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ FEISHU_GROUPS: dict[str, dict[str, str]] = {
 }
 
 FEISHU_BY_DEMAND: dict[str, dict[str, str]] = {
-    "84-FZ": {
+    "FZ-84": {
         "group": "FZ84服质平台工单通报RPA",
         "mail_earliest": "2026-12-08",
     },

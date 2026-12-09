@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# 落盘根目录；实际目录为 ``{WORK_BASE}/{demand}``，如 D:\\RPA\\84-FZ
+# 落盘根目录；实际目录为 ``{WORK_BASE}/{demand}``，如 D:\\RPA\\FZ-84
 WORK_BASE = r"D:\RPA"
 
 # 外网邮箱（mail.ems.com.cn）：SMTP 465 SSL / IMAP 993 SSL

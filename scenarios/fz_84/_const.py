@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""84-FZ 常量与步骤码（内网）。外网走邮箱主题自动匹配，无步骤码。"""
+"""FZ-84 常量与步骤码（内网）。外网走邮箱主题自动匹配，无步骤码。
+
+编码统一为「部门-号」：DEMAND=``FZ-84``，步骤 ``FZ-84-1``…
+"""
 from __future__ import annotations
 
 import re
 
-DEMAND = "84-FZ"
+DEMAND = "FZ-84"
 ENTRY_NAMES = ("intranet", "report", "ferry")
 
-# 步骤码：FZ-{部门}-{需求号}-{任务级}[-{业务级}]
+# 步骤码：{部门}-{号}-{任务级}[-{业务级}]
 # 任务级 1=内网；业务级省略=取数+制表+摆渡；1=仅制表；2=仅摆渡
-# 外网不再用 FZ-84-2，由壳「服质外网邮箱摆渡飞书」按主题 [84-FZ]...[FEISHU] 自动匹配
+# 外网不再用独立步骤码，由壳「服质外网邮箱摆渡飞书」按主题 [FZ-84]...[FEISHU] 匹配
 SIDE_BY_NUM: dict[int, str] = {
     1: "intranet",
 }
@@ -33,8 +36,8 @@ def resolve_entry_nums(side: int, biz: int | None = None) -> str | None:
         return SIDE_BY_NUM.get(side)
     return (BIZ_BY_SIDE_NUM.get(side) or {}).get(biz)
 
-SUBJECT_PREFIX = "[84-FZ]"
-BACKFILL_LOOKBACK_DAYS = 15
+SUBJECT_PREFIX = "[FZ-84]"
+BACKFILL_LOOKBACK_DAYS = 10
 DEFAULT_BASE_URL = "http://10.5.166.250:8012"
 # 区间目录内：摆渡成功标记（同日多次调度幂等；有标记则不再发）
 FERRY_DONE_FILENAME = ".ferry_done.json"

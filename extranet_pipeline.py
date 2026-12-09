@@ -2,7 +2,7 @@
 """外网邮箱驱动：扫收件箱，按主题自动匹配已开启场景并推飞书。
 
 主题：以 ``[FEISHU]`` 结尾的四段为 demand/module/period/channel；
-前面可有序号等段，如 ``[001][84-FZ][A][…~…][FEISHU]``。
+前面可有序号等段，如 ``[001][FZ-84][A][…~…][FEISHU]``。
 
 场景开启：``feishu_const.FEISHU_BY_DEMAND``（群聊名+最早日）且 ``FEISHU_GROUPS`` 凭据齐全。
 """

@@ -7,7 +7,19 @@ from dataclasses import dataclass
 
 _BRACKET_PARTS = re.compile(r"\[([^\]]+)\]")
 
+# 登记册曾用「号-部门」；代码统一「部门-号」后读旧主题时对照
+_DEMAND_ALIASES = {
+    "84-FZ": "FZ-84",
+    "8-GJ": "GJ-8",
+}
+
 FEISHU_FERRY_CHANNEL = "FEISHU"
+
+
+def normalize_demand(code: str) -> str:
+    """统一成「部门-号」；未知编码原样返回。"""
+    text = (code or "").strip()
+    return _DEMAND_ALIASES.get(text, text)
 FERRY_META_BEGIN = "[FERRY_META]"
 FERRY_META_END = "[/FERRY_META]"
 _META_KV = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
@@ -25,9 +37,9 @@ def parse_ferry_subject(subject: str) -> dict[str, str]:
     """解析摆渡主题：以 ``[FEISHU]`` 结尾的四段。
 
     标准：``[demand][module][period][FEISHU]``  
-    允许前置序号等多余段，如 ``[001][84-FZ][A][2026-12-01~2026-12-07][FEISHU]``  
+    允许前置序号等多余段，如 ``[001][FZ-84][A][2026-12-01~2026-12-07][FEISHU]``  
     → 取紧挨 ``FEISHU`` 前的三段为 demand / module / period。
-    不合规返回空 dict。
+    不合规返回空 dict。demand 会经 ``normalize_demand``（兼容旧 ``84-FZ``）。
     """
     parts = ferry_subject_parts(subject)
     feishu_at = None
@@ -37,7 +49,7 @@ def parse_ferry_subject(subject: str) -> dict[str, str]:
             break
     if feishu_at is None or feishu_at < 3:
         return {}
-    demand = (parts[feishu_at - 3] or "").strip()
+    demand = normalize_demand((parts[feishu_at - 3] or "").strip())
     module = (parts[feishu_at - 2] or "").strip()
     period = (parts[feishu_at - 1] or "").strip()
     if not demand:
@@ -113,7 +125,7 @@ def build_ferry_body(
 
 
 def ferry_subject(demand_prefix: str, module: str, start: str, end: str) -> str:
-    prefix = (demand_prefix or "[84-FZ]").strip()
+    prefix = (demand_prefix or "[FZ-84]").strip()
     return f"{prefix}[{module}][{start}~{end}][{FEISHU_FERRY_CHANNEL}]"
 
 

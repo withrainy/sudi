@@ -19,14 +19,18 @@ __version__ = _read_version()
 from sudi_rpa.extranet_pipeline import run_mailbox_extranet
 from sudi_rpa.runner import (
     browser_open_plan,
+    execute_step,
     list_demands,
     list_step_codes,
+    plan_step,
     resolve_step_code,
     run_scenario,
     run_step,
 )
 
 __all__ = [
+    "plan_step",
+    "execute_step",
     "run_step",
     "run_scenario",
     "run_mailbox_extranet",

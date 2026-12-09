@@ -9,6 +9,17 @@ from typing import Any, Mapping
 LOGIN_SESSION_KEY = "_sudi_login_session"
 
 
+def login_kind_active(params: Mapping[str, Any], login_kind: str) -> bool:
+    """本次调度是否已成功建立指定 login_kind 的登录（用于壳侧是否注销等）。"""
+    session = params.get(LOGIN_SESSION_KEY)
+    if not isinstance(session, dict):
+        return False
+    by_kind = session.get("by_login_kind")
+    if not isinstance(by_kind, dict):
+        return False
+    return bool(by_kind.get((login_kind or "").strip()))
+
+
 def first_mapping(value: Any) -> dict[str, Any]:
     if isinstance(value, list):
         for item in value:

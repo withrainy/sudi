@@ -286,13 +286,20 @@ def run_guard(
     entry: str,
     fn: Callable[[], Mapping[str, Any] | RunOutcome | list[Mapping[str, Any] | RunOutcome]],
 ) -> list[dict[str, Any]]:
-    """包装场景入口：记录日志、捕获异常；恒返回 outcome 数组（每业务区间一项；空列表=无需执行）。"""
+    """包装场景入口：记录日志、捕获异常；恒返回 outcome 数组（每业务区间一项；空列表=无需执行）。
+
+    ``LoginError`` 向上抛出，由 ``runner.execute_step`` 收成单条登录失败 outcome。
+    """
+    from sudi_rpa.errors import LoginError
+
     span = begin_run(demand, entry)
     try:
         raw = fn()
         if isinstance(raw, list):
             return [_finish_one(span, item) for item in raw]
         return [_finish_one(span, raw)]
+    except LoginError:
+        raise
     except Exception as exc:
         slog.error(
             "未捕获异常 run_id=%s: %s\n%s",
