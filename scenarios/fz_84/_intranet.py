@@ -12,7 +12,7 @@ from typing import Any
 from sudi_rpa import contracts
 from sudi_rpa import logger as slog
 from sudi_rpa.result import json_column, pipeline_columns, run_guard
-from sudi_rpa.scenarios._fz_84_workorder import run_pipeline as workorder_run_pipeline
+from sudi_rpa.scenarios.fz_84._workorder import run_pipeline as workorder_run_pipeline
 from sudi_rpa.scenarios.fz_84._config import (
     IntranetConfig,
     manual_date_range,

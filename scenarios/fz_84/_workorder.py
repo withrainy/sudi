@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
-"""84-FZ 平台工单周通报 —— 单文件实现（下载 + 通报生成）。
-
-放在 RPA 应用的 python_module/ 下直接 import 使用。
+"""84-FZ 平台工单周通报 —— 下载 + 通报生成（包内 workorder，与其它场景同构）。
 
 对外入口
 --------
@@ -123,21 +121,18 @@ REPORTLET = 'npsoreport/platform/platform_workorder_dispose/platform_workorder_d
 REPORT_FUNC_ID = 'new.so.report.report.platform_work'
 DEFAULT_USER_ID = 'E00000224990'
 
-JS_PICK_AUTH_TOKEN = r"""
+# 登录后读会话：只认 localStorage.loginInfo.token / .userId
+JS_PICK_LOGIN_SESSION = r"""
 return (function(){
   try{
     var info = JSON.parse(localStorage.getItem('loginInfo') || '{}');
-    if (info && info.token && String(info.token).trim().length > 8) {
-      return String(info.token).trim();
-    }
-    var href = location.href || '';
-    var m = href.match(/[?&]auth_token=([^&#]+)/);
-    if (m) return decodeURIComponent(m[1]);
-    var ck = document.cookie || '';
-    var cm = ck.match(/(?:^|;\s*)fine_auth_token=([^;]+)/);
-    if (cm) return decodeURIComponent(cm[1]);
-  } catch (e) {}
-  return '';
+    return JSON.stringify({
+      token: info && info.token ? String(info.token).trim() : '',
+      userId: info && info.userId ? String(info.userId).trim() : ''
+    });
+  } catch (e) {
+    return JSON.stringify({token: '', userId: '', err: String(e && e.message || e)});
+  }
 })();
 """
 
@@ -382,28 +377,37 @@ def open_report_page(
     log=slog.info,
     settle=None,
 ):
-    """登录后读 token，打开统计表（常态）；已在统计表时仅 INIT。
+    """登录后读 loginInfo，打开统计表（常态）；已在统计表时仅 INIT。
 
+    报表 ``auth_token`` / ``userId`` **只**取 ``localStorage.loginInfo`` 的
+    ``token`` / ``userId``（``user_id`` 参数保留兼容，不再用于拼地址）。
     打开后每 ``poll_interval`` 秒检查就绪，最多 ``ready_timeout`` 秒。
     ``settle`` 已废弃，若传入则当作 ``ready_timeout``。
     """
     if settle is not None:
         ready_timeout = settle
     wc = _resolve_web_client(web_client)
+    _ = user_id  # 兼容旧调用签名；报表 userId 只认 loginInfo
 
-    auth = (wc.execute_script(JS_PICK_AUTH_TOKEN) or "").strip()
+    session = _as_obj(wc.execute_script(JS_PICK_LOGIN_SESSION))
+    auth = str(session.get('token') or '').strip()
+    report_user_id = str(session.get('userId') or '').strip()
     if not auth:
         raise RuntimeError(
             '未读到 loginInfo.token。请先在同一浏览器完成服质登录，再执行内网步骤。'
         )
-    log('[页面] 已读取 loginInfo.token（长度 %d）' % len(auth))
+    if not report_user_id:
+        raise RuntimeError(
+            '未读到 loginInfo.userId。请先在同一浏览器完成服质登录，再执行内网步骤。'
+        )
+    log('[页面] 已读取 loginInfo token长度=%d userId=%s' % (len(auth), report_user_id))
 
     probe = _as_obj(wc.execute_script(JS_INIT))
     if probe.get('ok'):
         log('[页面] 当前已在统计表（少见）winType=%s' % probe.get('winType'))
         return probe
 
-    url = report_forward_url(base, user_id, auth)
+    url = report_forward_url(base, report_user_id, auth)
     last_err = None
     for attempt in range(1, max_retry + 1):
         try:

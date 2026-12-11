@@ -9,8 +9,11 @@ from typing import TYPE_CHECKING
 
 from sudi_rpa.scenarios.gn_34._const import (
     BACKFILL_LOOKBACK_DAYS,
+    CSV_NAME_DAILY,
+    CSV_NAME_MONTHLY,
     DEFAULT_OFFSET_DAYS,
 )
+from sudi_rpa.scenarios.gn_34._export import is_valid_detail_csv
 
 if TYPE_CHECKING:
     from sudi_rpa.scenarios.gn_34._config import IntranetConfig
@@ -36,8 +39,24 @@ def period_dir(work_dir: str, start: str, end: str) -> str:
 
 
 def is_ready(work_dir: str, start: str, end: str) -> bool:
+    """区间全流程完成（含发信成功或无需发信）；仅下载成功不算已齐。"""
     flag = os.path.join(period_dir(work_dir, start, end), "ready.flag")
     return os.path.isfile(flag)
+
+
+def _csv_name_for_entry(entry: str) -> str:
+    if (entry or "").strip().lower() == "monthly":
+        return CSV_NAME_MONTHLY
+    return CSV_NAME_DAILY
+
+
+def period_export_done(work_dir: str, start: str, end: str, entry: str) -> bool:
+    """平台导出落盘有效（可只补发邮件，无需再开浏览器）。"""
+    folder = period_dir(work_dir, start, end)
+    csv_path = os.path.join(folder, _csv_name_for_entry(entry))
+    if not is_valid_detail_csv(csv_path):
+        return False
+    return os.path.isfile(os.path.join(folder, "downloaded.flag"))
 
 
 def _prev_month_range(today: dt.date) -> tuple[str, str]:

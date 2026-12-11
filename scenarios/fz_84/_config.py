@@ -16,7 +16,7 @@ from sudi_rpa.flow_params import (
     work_dir,
 )
 from sudi_rpa.scenarios.fz_84._const import DEFAULT_BASE_URL, DEMAND
-from sudi_rpa.scenarios._fz_84_workorder import calc_window
+from sudi_rpa.scenarios.fz_84._workorder import calc_window
 
 
 @dataclass

@@ -11,7 +11,12 @@ from sudi_rpa.platforms.xinyidai.runtime import set_root_dir
 from sudi_rpa.result import json_column, run_guard
 from sudi_rpa.scenarios.gn_34._config import IntranetConfig, config_for_entry
 from sudi_rpa.scenarios.gn_34._const import DEMAND
-from sudi_rpa.scenarios.gn_34._disk import is_ready, period_dir, plan_periods
+from sudi_rpa.scenarios.gn_34._disk import (
+    is_ready,
+    period_dir,
+    period_export_done,
+    plan_periods,
+)
 from sudi_rpa.scenarios.gn_34._handler import Gn34Handler
 
 
@@ -28,12 +33,18 @@ def plan_work_items(entry: str, params) -> list[dict[str, str]]:
 
 
 def plan_need_browser(entry: str, params) -> bool:
-    """兼容旧 ``browser_open_plan``；新壳以 ``plan_work_items`` 为准。"""
-    items = plan_work_items(entry, params)
-    if items:
-        slog.info("GN-34 预判需浏览器：entry=%s 待跑 %s", entry, items)
-        return True
-    slog.info("GN-34 预判无需浏览器：entry=%s 已齐", entry)
+    """有待跑区间且仍缺平台导出时才开浏览器（仅补发邮件时不打开）。"""
+    entry = (entry or "").strip().lower()
+    config = config_for_entry(entry, params if isinstance(params, dict) else {})
+    periods = plan_periods(config)
+    if not periods:
+        slog.info("GN-34 预判无需浏览器：entry=%s 已齐", entry)
+        return False
+    for start, end in periods:
+        if not period_export_done(config.work_dir, start, end, entry):
+            slog.info("GN-34 预判需浏览器：entry=%s 待导出 %s", entry, periods)
+            return True
+    slog.info("GN-34 预判无需浏览器：entry=%s 仅补发邮件 %s", entry, periods)
     return False
 
 
@@ -95,10 +106,6 @@ def _run_one_period(
             "end_date": end,
             "work_dir": folder,
         }
-    if not logged_in[0]:
-        ensure_logged_in(config)
-        logged_in[0] = True
-
     set_root_dir(config.root_dir)
     handler = Gn34Handler(
         entry=config.entry,
@@ -110,24 +117,49 @@ def _run_one_period(
     handler.mail_config = dict(config.mail or {})
 
     try:
-        if not handler.is_download_complete(handler._period_key):
-            status = handler.download(handler._period_key)
+        export_done = period_export_done(
+            config.work_dir, start, end, config.entry
+        )
+        if not export_done:
+            if not logged_in[0]:
+                ensure_logged_in(config)
+                logged_in[0] = True
+            if not handler.is_download_complete(handler._period_key):
+                status = handler.download(handler._period_key)
+                slog.info(
+                    "GN-34 下载 entry=%s %s~%s status=%s",
+                    config.entry,
+                    start,
+                    end,
+                    status,
+                )
+                handler.mark_download_complete(handler._period_key)
+        else:
             slog.info(
-                "GN-34 下载 entry=%s %s~%s status=%s",
+                "GN-34 导出已齐，补发邮件 entry=%s %s~%s",
                 config.entry,
                 start,
                 end,
-                status,
             )
-            handler.mark_download_complete(handler._period_key)
         handler.process(handler._period_key)
-        handler.mark_ready(handler._period_key)
         mail_status = "skipped"
         if config.send_mail:
             mail_status = handler.send_mail(handler._period_key)
+            if mail_status == "failed":
+                return {
+                    "ok": False,
+                    "code": "mail_error",
+                    "message": "GN-34 发信失败 entry=%s %s~%s（导出已保留，下次将补发）"
+                    % (config.entry, start, end),
+                    "start_date": start,
+                    "end_date": end,
+                    "work_dir": folder,
+                    "ferry_status": mail_status,
+                }
+        handler.mark_ready(handler._period_key)
         return {
-            "ok": mail_status != "failed",
-            "code": "success" if mail_status != "failed" else "mail_error",
+            "ok": True,
+            "code": "success",
             "message": "GN-34 完成 entry=%s %s~%s mail=%s"
             % (config.entry, start, end, mail_status),
             "start_date": start,

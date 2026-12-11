@@ -7,7 +7,7 @@ import json
 import os
 from typing import Any
 
-from sudi_rpa.scenarios._fz_84_workorder import (
+from sudi_rpa.scenarios.fz_84._workorder import (
     calc_window,
     implied_run_date,
     period_work_dir,

@@ -10,14 +10,19 @@ from sudi_rpa.scenarios.gn_34._const import (
     CSV_NAME_DAILY,
     CSV_NAME_MONTHLY,
     DEMAND,
-    SCENE_NAME,
 )
 from sudi_rpa.scenarios.gn_34._disk import period_dir_name
 from sudi_rpa.scenarios.gn_34._export import export_detail_csv, is_valid_detail_csv
+from sudi_rpa.scenarios.gn_34._mail_attach import build_mail_attachment
+from sudi_rpa.scenarios.gn_34._mail_copy import (
+    attachment_display_name,
+    mail_body,
+    mail_subject,
+)
 
 
 class Gn34Handler(HandlerBase):
-    scene_name = SCENE_NAME
+    scene_name = "重量稽核自助取数"
     download_required = True
     message_keys = ()
 
@@ -40,6 +45,7 @@ class Gn34Handler(HandlerBase):
         self.period_start = (period_start or "").strip()[:10]
         self.period_end = (period_end or "").strip()[:10]
         self._period_key = period_dir_name(self.period_start, self.period_end)
+        self._attach_meta: dict[str, str] = {"mode": "csv"}
 
     def _csv_filename(self) -> str:
         if self.entry == "monthly":
@@ -75,22 +81,27 @@ class Gn34Handler(HandlerBase):
 
     def _mail_attachments(self, folder, data_date):
         path = self._csv_path(folder)
-        if is_valid_detail_csv(path):
-            return [path]
-        return []
+        if not is_valid_detail_csv(path):
+            self._attach_meta = {"mode": "csv"}
+            return []
+        display = attachment_display_name(
+            self.entry, self.period_start, self.period_end
+        )
+        att, meta = build_mail_attachment(path, display)
+        self._attach_meta = meta
+        return [att] if att else []
 
     def _mail_title(self, data_date):
-        label = "月报" if self.entry == "monthly" else "日报"
-        return "%s 原始明细（%s %s~%s）" % (
-            self.scene_name,
-            label,
-            self.period_start,
-            self.period_end,
-        )
+        return mail_subject(self.entry, self.period_start, self.period_end)
 
     def _mail_body(self, data_date):
-        label = "月报" if self.entry == "monthly" else "日报"
-        return (
-            "查询区间 %s ~ %s 的%s原始明细已导出，请查收附件。\n"
-            "（RPA 未对平台导出文件做二次加工。）"
-        ) % (self.period_start, self.period_end, label)
+        meta = self._attach_meta or {}
+        name = meta.get("attachment_name") or attachment_display_name(
+            self.entry, self.period_start, self.period_end
+        )
+        return mail_body(
+            self.entry,
+            self.period_start,
+            self.period_end,
+            attachment_name=name,
+        )
