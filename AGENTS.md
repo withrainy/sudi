@@ -61,8 +61,8 @@ sudi_rpa/
    - 一步可用 `GJ-8`；多入口可用 `GN-34-日报` / `GN-34-月报`。  
 2. **推荐** `plan_work_items(entry, params) -> list`（空 = 近窗已齐）。  
 3. `NEEDS_BROWSER_ENTRIES`；新一代壳 `OpenBrowserByExtension`；服质壳 `OpenBrowser`。  
-4. 调度：`runner` 自动发现带 `DEMAND`+`STEP_CODES` 的包。外网邮箱**不写步骤码**，走 `extranet_pipeline` + `feishu_const.FEISHU_BY_DEMAND`。  
-5. 飞书 → `feishu_const`；外网 IMAP → `extranet_const`；日志 → `logger`；结果 → `begin_run` / `finish_run`。  
+4. 调度：`runner` 自动发现带 `DEMAND`+`STEP_CODES` 的包。外网邮箱**不写步骤码**，走 `extranet_pipeline` + `ferry_registry`。  
+5. 外网飞书：场景自管并注册 `ferry_feishu` + `FERRY_KEY` + `FERRY_MAIL_EARLIEST`；管线按主题 DEMAND 路由；凭据在壳「配置路径」/`feishu_config.json`。外网 IMAP → `extranet_const`；日志 → `logger`；结果 → `begin_run` / `finish_run`。  
 6. 前置机同步**整个包**（含 `VERSION`）；壳发版 ≠ 包已更新。
 
 参考：`scenarios/gj_8/`、`gn_34/`、`fz_84/`。
@@ -117,7 +117,7 @@ sudi_rpa/
 cd sudi_rpa && python3 -m unittest discover -s toolkit/tests -t toolkit
 ```
 
-飞书凭据在 `feishu_const`；`toolkit` 不读环境变量。
+飞书：场景包导出 `ferry_feishu`/`FERRY_KEY`；凭据在壳「配置路径」/`feishu_config.json`。`toolkit` 不读环境变量。
 
 ---
 

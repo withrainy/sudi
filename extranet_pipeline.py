@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""外网邮箱驱动：扫收件箱，按主题自动匹配已开启场景并推飞书。
+"""外网邮箱驱动：扫收件箱，按主题 DEMAND 路由到场景 ``ferry_feishu``。
 
-主题：以 ``[FEISHU]`` 结尾的四段为 demand/module/period/channel；
-前面可有序号等段，如 ``[001][FZ-84][A][…~…][FEISHU]``。
+主题：以 ``[FEISHU]`` 结尾；如 ``[001][FZ-84][A][…~…][FEISHU]``。
 
-场景开启：``feishu_const.FEISHU_BY_DEMAND``（群聊名+最早日）且 ``FEISHU_GROUPS`` 凭据齐全。
+场景自行注册（``DEMAND`` + ``ferry_feishu`` + ``FERRY_KEY`` + ``FERRY_MAIL_EARLIEST``）。
+管线不发飞书，只投递主题/正文/附件；场景用 toolkit + 本机凭据自行推送。
 """
 from __future__ import annotations
 
@@ -19,30 +19,20 @@ from sudi_rpa import contracts
 from sudi_rpa import idempotency as idem
 from sudi_rpa import logger as slog
 from sudi_rpa.extranet_const import WORK_BASE, build_mail
-from sudi_rpa.feishu_const import (
-    enabled_demands,
-    feishu_mapping,
+from sudi_rpa.feishu_const import resolve_config_path
+from sudi_rpa.ferry_registry import (
+    enabled_ferry_demands,
+    get_ferry,
     mail_earliest_for_demand,
 )
 from sudi_rpa.flow_params import work_dir
 from sudi_rpa.result import begin_run, finish_run, json_column
-from sudi_rpa.toolkit import make_feishu, make_mail_client
+from sudi_rpa.toolkit import make_mail_client
 
 _IDEM_FILE = "ferry_processed.json"
 _IDEM_LEGACY = ("84_ferry_processed.json",)
-# 服务端子串过滤 + 较高匹配上限，降低杂信挤占窗口
 _SUBJECT_FILTER = "FEISHU"
 _DEFAULT_SCAN_LIMIT = 500
-
-
-def _feishu_attachments(paths: list[str]) -> list[str]:
-    kept: list[str] = []
-    for path in paths:
-        name = os.path.basename(path)
-        if name.endswith("-通报文字.txt") or name.endswith("通报文字.txt"):
-            continue
-        kept.append(path)
-    return kept
 
 
 def _mail_from_params(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -55,12 +45,10 @@ def _parse_day(raw: Any) -> Optional[dt.date]:
     text = str(raw or "").strip()
     if not text:
         return None
-    # 常见 Date / INTERNALDATE
     try:
         return parsedate_to_datetime(text).date()
     except (TypeError, ValueError, IndexError, OverflowError):
         pass
-    # 宽松：去掉外层引号再试
     if len(text) >= 2 and text[0] == text[-1] == '"':
         try:
             return parsedate_to_datetime(text[1:-1]).date()
@@ -70,7 +58,6 @@ def _parse_day(raw: Any) -> Optional[dt.date]:
 
 
 def _message_day(msg: Any, summary: Any = None) -> Optional[dt.date]:
-    """优先头 Date，其次摘要 INTERNALDATE。"""
     for raw in (
         getattr(msg, "date", None),
         getattr(summary, "date", None) if summary is not None else None,
@@ -96,29 +83,36 @@ def process_mailbox(
     scan_limit: int = _DEFAULT_SCAN_LIMIT,
     push_feishu: bool = True,
     demand_allow: set[str] | None = None,
+    params: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """扫描邮箱，按主题 demand 分场景处理。"""
-    enabled = enabled_demands()
-    allow = set(demand_allow) & enabled if demand_allow is not None else set(enabled)
+    """扫描邮箱，按主题 demand 调用已注册场景的 ferry_feishu。"""
+    flow_params = params if isinstance(params, Mapping) else {}
     base = (work_base or WORK_BASE or "").strip() or WORK_BASE
+    cfg_path = resolve_config_path(flow_params)
+    enabled = enabled_ferry_demands(flow_params, config_path=cfg_path)
+    allow = set(demand_allow) & enabled if demand_allow is not None else set(enabled)
     earliest_list = [mail_earliest_for_demand(d) for d in allow]
     earliest_list = [d for d in earliest_list if d is not None]
     since = min(earliest_list) if earliest_list else dt.date.today()
     limit = int(scan_limit or _DEFAULT_SCAN_LIMIT)
     slog.info(
-        "外网邮箱扫描 sudi_rpa=%s subject~=%s imap_since=%s limit=%s push_feishu=%s allow=%s",
+        "外网邮箱扫描 sudi_rpa=%s subject~=%s imap_since=%s limit=%s push_feishu=%s allow=%s feishu_config=%s",
         SUDI_RPA_VERSION,
         _SUBJECT_FILTER,
         since,
         limit,
         push_feishu,
         sorted(allow),
+        cfg_path,
     )
     if not allow:
         return {
             "ok": False,
             "code": "config_error",
-            "message": "无已开启外网场景（需 FEISHU_BY_DEMAND 群+最早日，且 FEISHU_GROUPS 凭据齐全）",
+            "message": (
+                "无已开启外网飞书场景（需场景导出 ferry_feishu + FERRY_KEY + "
+                f"FERRY_MAIL_EARLIEST，且 {cfg_path} 中对应 key 凭据齐全）"
+            ),
             "pushed": [],
             "downloaded": [],
             "skipped": [],
@@ -146,9 +140,13 @@ def process_mailbox(
         if demand not in allow:
             slog.info("主题场景 %s 未开启，跳过 uid=%s", demand, item.uid)
             continue
-        floor = mail_earliest_for_demand(demand)
+        reg = get_ferry(demand)
+        if reg is None:
+            slog.warning("主题场景 %s 无 ferry 注册，跳过 uid=%s", demand, item.uid)
+            continue
+        floor = reg.mail_earliest
         msg_day = _message_day(msg, item)
-        if floor is not None and (msg_day is None or msg_day < floor):
+        if msg_day is None or msg_day < floor:
             if msg_day is None:
                 slog.warning(
                     "无法解析邮件日期（头 Date / INTERNALDATE 皆失败），"
@@ -195,33 +193,25 @@ def process_mailbox(
             downloaded.append(key)
             slog.info("已下载未推飞书 demand=%s uid=%s", demand, item.uid)
             continue
-        feishu_cfg = feishu_mapping(demand)
-        group_name = str(feishu_cfg.get("group_name") or "").strip()
-        chat_id = str(feishu_cfg.get("chat_id") or "").strip()
-        if not chat_id:
-            # enabled_demands 已校验，理论上不应到这；仍只下载并告警
-            idem.mark(store, key, {**record, "feishu": "no_chat"})
-            downloaded.append(key)
-            slog.warning(
-                "飞书 chat_id 为空 demand=%s group=%r，仅下载 uid=%s",
-                demand,
-                group_name or "(空)",
-                item.uid,
-            )
-            continue
         try:
-            feishu = make_feishu({**feishu_cfg, "chat_id": chat_id})
-            text = contracts.strip_ferry_meta(msg.body_text)
-            if text:
-                feishu.im.send_text(text)
-            for path in _feishu_attachments(paths):
-                feishu.im.send_file(path)
+            # 管线只投递主题/正文/附件；发飞书由场景 ferry_feishu 自行完成
+            result = reg.handler(
+                subject=msg.subject or "",
+                body=contracts.strip_ferry_meta(msg.body_text),
+                files=paths,
+                parsed=parsed,
+                demand=demand,
+                config_path=cfg_path,
+                params=flow_params,
+            )
+            meta = result if isinstance(result, dict) else {}
+            group_name = str(meta.get("group_name") or reg.key)
             idem.mark(store, key, {**record, "feishu_group": group_name})
             pushed.append(key)
             slog.info(
-                "飞书已推送 demand=%s group=%s module=%s seq=%s files=%s",
+                "飞书已推送 demand=%s key=%s module=%s seq=%s files=%s",
                 demand,
-                group_name or chat_id,
+                reg.key,
                 record["module"],
                 record["seq"] or "-",
                 paths,
@@ -247,7 +237,7 @@ def process_mailbox(
 
 
 def run_mailbox_extranet(params: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """壳入口：流程参数 → 扫邮箱自动匹配场景。"""
+    """壳入口：流程参数 → 扫邮箱按主题路由场景。"""
     span = begin_run("mailbox", "extranet")
     mail = _mail_from_params(params)
     if not (mail.get("address") or "").strip():
@@ -277,6 +267,7 @@ def run_mailbox_extranet(params: Mapping[str, Any]) -> list[dict[str, Any]]:
             work_base=base,
             scan_limit=scan_limit,
             push_feishu=push,
+            params=params,
         )
     except Exception as exc:
         slog.error("外网邮箱处理异常: %s\n%s", exc, traceback.format_exc())

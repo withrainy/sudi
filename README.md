@@ -22,7 +22,7 @@ outcomes = run_intranet(IntranetConfig(
 
 内网入口：`run_intranet` | `run_report` | `run_ferry`（`run_guard` → outcome 数组）。
 
-外网：`run_mailbox_extranet`（主题 `[FZ-84][模块][区间][FEISHU]`）；壳「服质外网邮箱摆渡飞书」只传邮箱账号/密码。配置见 **`extranet_const`** / **`feishu_const`**。
+外网：`run_mailbox_extranet` + `ferry_registry`；场景导出 `ferry_feishu`/`FERRY_KEY`；凭据在壳「配置路径」/`feishu_config.json`（样例 `feishu_config.example.json`）。服务器见 **`extranet_const`**。
 
 **落盘**：`{work_dir}/{start}_{end}/` 一层业务区间目录，原始导出与通报表**同目录平铺**（不拆用途子夹）。补数以区间目录名为准。
 
