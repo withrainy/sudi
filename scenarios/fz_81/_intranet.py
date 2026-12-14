@@ -9,8 +9,8 @@ from typing import Any
 from sudi_rpa import contracts
 from sudi_rpa import logger as slog
 from sudi_rpa.errors import LoginError
-from sudi_rpa.logins.quality_platform import LOGIN_KIND as QUALITY_LOGIN_KIND
-from sudi_rpa.logins.quality_platform import login as quality_login
+from sudi_rpa.platforms.quality_platform import LOGIN_KIND as QUALITY_LOGIN_KIND
+from sudi_rpa.platforms.quality_platform import login as quality_login
 from sudi_rpa.result import json_column, run_guard
 from sudi_rpa.scenarios.fz_81._config import IntranetConfig, manual_date_range
 from sudi_rpa.scenarios.fz_81._const import (

@@ -6,7 +6,7 @@
 
 ## FZ-84（服质平台工单；DEMAND=`FZ-84`）
 
-内网/制表入口会在**首次缺表下载前**调用 `sudi_rpa.logins.quality_platform.login`（流程参数「登录信息」）；壳侧需先 `OpenBrowser`。纯摆渡/外网不登录。步骤码：`FZ-84-1` / `FZ-84-1-1` / `FZ-84-1-2`。
+内网/制表入口会在**首次缺表下载前**调用 `sudi_rpa.platforms.quality_platform.login`（流程参数「登录信息」）；壳侧需先 `OpenBrowser`。纯摆渡/外网不登录。步骤码：`FZ-84-1` / `FZ-84-1-1` / `FZ-84-1-2`。
 
 ```python
 from sudi_rpa.scenarios.fz_84 import IntranetConfig, run_intranet

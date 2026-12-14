@@ -32,8 +32,7 @@ sudi_rpa/
 ├── AGENTS.md          # 本文件
 ├── VERSION / README.md
 ├── runner.py / result.py / flow_params.py / …
-├── logins/            # 各系统登录
-├── platforms/         # 如 xinyidai
+├── platforms/         # 按系统：quality_platform / xinyidai …
 ├── toolkit/           # 邮箱/飞书等
 └── scenarios/<slug>/  # 场景包（包名勿 _ 开头）
     ├── __init__.py      # 导出 DEMAND、STEP_CODES、ENTRY_RUNNERS 等

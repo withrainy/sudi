@@ -32,8 +32,8 @@ from sudi_rpa.scenarios.fz_84._disk import (
     plan_auto_backfill_periods,
     plan_intranet_periods,
 )
-from sudi_rpa.logins.quality_platform import LOGIN_KIND as QUALITY_LOGIN_KIND
-from sudi_rpa.logins.quality_platform import login as quality_login
+from sudi_rpa.platforms.quality_platform import LOGIN_KIND as QUALITY_LOGIN_KIND
+from sudi_rpa.platforms.quality_platform import login as quality_login
 from sudi_rpa.toolkit import make_mail_client
 
 

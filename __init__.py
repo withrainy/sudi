@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""速递 RPA 业务包：场景入口 + toolkit + logins。"""
+"""速递 RPA 业务包：场景入口 + toolkit + platforms。"""
 from __future__ import annotations
 
 from pathlib import Path

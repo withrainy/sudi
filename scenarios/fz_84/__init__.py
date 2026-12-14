@@ -46,7 +46,7 @@ ENTRY_RUNNERS = {
     "ferry": run_ferry,
 }
 
-# 壳 OpenBrowser：仅启动浏览器（不先打开登录页）；真正登录时由 quality_platform 再打开
+# 壳 OpenBrowser：仅启动浏览器；真正登录由 platforms.quality_platform 再打开
 NEEDS_BROWSER_ENTRIES = frozenset({"intranet", "report"})
 BROWSER_HOME_PAGE = ""
 
