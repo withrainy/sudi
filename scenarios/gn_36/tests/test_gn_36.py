@@ -7,6 +7,7 @@ import os
 import shutil
 import unittest
 import uuid
+import zipfile
 from contextlib import contextmanager
 
 from sudi_rpa.scenarios.gn_36._config import config_for_entry
@@ -39,6 +40,7 @@ from sudi_rpa.scenarios.gn_36._export import (
 )
 from sudi_rpa.scenarios.gn_36._handler import Gn36Handler
 from sudi_rpa.scenarios.gn_36._intranet import plan_work_items
+from sudi_rpa.scenarios.gn_36._mail_attach import archive_path
 
 _ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..")
@@ -209,18 +211,32 @@ class TestSamples(unittest.TestCase):
                 recipients=["ops@example.com"],
                 work_dir=folder,
             )
-            names = [os.path.basename(p) for p in handler._mail_attachments(scene, "2026-11-01")]
+            attachments = handler._mail_attachments(scene, "2026-11-01")
+            names = [os.path.basename(p) for p in attachments]
             self.assertEqual(
                 names,
-                [
-                    "客户量收分析报表_国内快递包裹_202611.csv",
-                    "客户量收分析报表_国内电商标快_202611.csv",
-                    "客户量收分析报表_时效件_202611.csv",
-                ],
+                ["客户量收分析报表_202611.zip"],
             )
+            self.assertEqual(
+                attachments[0], archive_path(scene, "2026-11-01")
+            )
+            with zipfile.ZipFile(attachments[0], "r") as archive:
+                self.assertEqual(
+                    archive.namelist(),
+                    [
+                        "客户量收分析报表_国内快递包裹_202611.csv",
+                        "客户量收分析报表_国内电商标快_202611.csv",
+                        "客户量收分析报表_时效件_202611.csv",
+                    ],
+                )
+                self.assertIsNone(archive.testzip())
             self.assertEqual(
                 handler._mail_title("2026-11-01"),
                 "【客户资费监控自助取数 2026-11-01】",
+            )
+            self.assertIn(
+                "客户量收分析报表_202611.zip",
+                handler._mail_body("2026-11-01"),
             )
             self.assertIn(
                 "客户量收分析报表_国内快递包裹_202611.csv",

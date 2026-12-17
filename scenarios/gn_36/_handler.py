@@ -21,6 +21,11 @@ from sudi_rpa.scenarios.gn_36._disk import (
     tables_complete,
 )
 from sudi_rpa.scenarios.gn_36._export import export_tables
+from sudi_rpa.scenarios.gn_36._mail_attach import (
+    archive_file_name,
+    archive_path,
+    build_mail_archive,
+)
 
 
 class Gn36Handler(HandlerBase):
@@ -94,24 +99,28 @@ class Gn36Handler(HandlerBase):
             raise ValueError(
                 "GN-36 缺少有效原始表，无法发信：%s" % "、".join(missing)
             )
+        ordered = [paths[key] for key in TABLE_KEYS]
+        archive = build_mail_archive(ordered, folder, self.data_date)
         return {
-            "output_path": None,
+            "output_path": archive,
             "messages": {
-                "summary_message": "GN-36 原始表已齐：%s"
-                % "、".join(os.path.basename(paths[key]) for key in TABLE_KEYS)
+                "summary_message": "GN-36 原始表已打包：%s（%s）"
+                % (
+                    os.path.basename(archive),
+                    "、".join(os.path.basename(path) for path in ordered),
+                )
             },
         }
 
     # ---------------- 发信 ----------------
 
     def _mail_attachments(self, folder, data_date):
-        """附件口径：三张原始表（国内快递包裹 / 国内电商标快 / 时效件）。"""
+        """附件口径：三张原始表统一打包后的 ZIP。"""
         paths = raw_table_paths(folder, self.data_date)
-        return [
-            paths[key]
-            for key in TABLE_KEYS
-            if key in paths
-        ]
+        if not all(key in paths for key in TABLE_KEYS):
+            return []
+        ordered = [paths[key] for key in TABLE_KEYS]
+        return [build_mail_archive(ordered, folder, self.data_date)]
 
     def _mail_title(self, data_date):
         return MAIL_SUBJECT.format(data_date=self.data_date)
@@ -129,6 +138,11 @@ class Gn36Handler(HandlerBase):
             "%d. %s；" % (index, name)
             for index, name in enumerate(names, start=1)
         ).rstrip("；")
+        archive_name = (
+            os.path.basename(archive_path(folder, self.data_date))
+            or archive_file_name(self.data_date)
+        )
+        lines = "压缩包：%s\n包含：\n%s" % (archive_name, lines)
         return MAIL_BODY.format(
             data_date=self.data_date,
             attachment_lines=lines,

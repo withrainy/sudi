@@ -22,6 +22,7 @@ from sudi_rpa.scenarios.gn_36._disk import (
     tables_complete,
 )
 from sudi_rpa.scenarios.gn_36._handler import Gn36Handler
+from sudi_rpa.scenarios.gn_36._mail_attach import archive_path
 
 
 def plan_work_items(entry: str, params) -> list[dict[str, str]]:
@@ -113,6 +114,12 @@ def _clear_force_markers(folder: str, data_date: str) -> None:
         return
     for table_key in TABLE_KEYS:
         remove_table_files(folder, data_date, table_key)
+    archive = archive_path(folder, data_date)
+    if os.path.isfile(archive):
+        try:
+            os.remove(archive)
+        except OSError:
+            pass
     for name in ("ready.flag", "processed.flag", "downloaded.flag"):
         path = os.path.join(folder, name)
         if os.path.isfile(path):
