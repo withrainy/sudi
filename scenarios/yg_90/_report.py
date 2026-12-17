@@ -26,6 +26,7 @@ import openpyxl
 from sudi_rpa import logger as slog
 from sudi_rpa.platforms.xinyidai.excel_tool import XlsReader
 from sudi_rpa.scenarios.yg_90._const import (
+    CITY_RANK_EXCLUDE_KEYWORDS,
     NAME_COLUMN_CANDIDATES,
     NOTICE_CHANGE_DOWN,
     NOTICE_CHANGE_FLAT,
@@ -367,8 +368,20 @@ def _change_text(current: float, previous: float | None) -> str:
     return NOTICE_CHANGE_FLAT
 
 
-def _format_rank_items(rows: Iterable[TableRow], metric: str) -> str:
-    items = sorted(rows, key=lambda item: -getattr(item, metric))[:RANK_LIMIT]
+def _format_rank_items(
+    rows: Iterable[TableRow], metric: str, level: str
+) -> str:
+    candidates = list(rows)
+    if level == "地市":
+        candidates = [
+            item
+            for item in candidates
+            if not any(
+                keyword in item.name or keyword in item.raw_name
+                for keyword in CITY_RANK_EXCLUDE_KEYWORDS
+            )
+        ]
+    items = sorted(candidates, key=lambda item: -getattr(item, metric))[:RANK_LIMIT]
     if not items:
         return NOTICE_RANK_EMPTY
     return "、".join(
@@ -436,7 +449,10 @@ def build_notice(
         )
         for level in TABLE_SUFFIXES:
             lines.append(NOTICE_RANK_HEADING.format(label=level))
-            lines.append(" " + _format_rank_items(level_data[level].rows, metric))
+            lines.append(
+                " "
+                + _format_rank_items(level_data[level].rows, metric, level)
+            )
     return "\n".join(lines)
 
 

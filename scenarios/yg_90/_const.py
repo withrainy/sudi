@@ -132,6 +132,8 @@ OVER24_48_CANDIDATES = ("24-48小时逾限",)
 OVER24_72_CANDIDATES = ("48-72小时逾限",)
 OVER24_72PLUS_CANDIDATES = ("72小时以上",)
 RANK_LIMIT = 10
+# 客户确认：通报「后十名地市」时剔除含「邮区」的平台处理中心行。
+CITY_RANK_EXCLUDE_KEYWORDS = ("邮区",)
 
 # 邮件标题（需求未固定主题，取业务名 + 数据日）。
 MAIL_SUBJECT = "运营管理部—特快投递逾限率通报（{date_cn}）"

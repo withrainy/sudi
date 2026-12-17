@@ -183,6 +183,9 @@ class TestReport(unittest.TestCase):
             self.assertIn("❗❗❗后十名地市：", text)
             self.assertIn("❗❗❗后十名机构：", text)
             self.assertIn("青海30.03%", text)
+            # 客户确认：地市排名剔除含「邮区」的处理中心行
+            self.assertNotIn("邮区", text)
+            self.assertIn("海南三沙99.17%", text)
 
             same_day = build_notice(
                 "2026-12-13", processed, baseline_path=processed["省份"]
