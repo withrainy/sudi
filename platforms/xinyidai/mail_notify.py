@@ -18,6 +18,7 @@ def notify(
     msg_data = dict(msg_data or {})
     title = str(msg_data.get("title") or "")
     body = str(msg_data.get("msg") or "")
+    body_html = str(msg_data.get("html") or msg_data.get("body_html") or "")
     files = list(msg_data.get("file_list") or [])
     receiver = msg_data.get("receiver_email")
     sent: list[str] = []
@@ -50,7 +51,13 @@ def notify(
         return {"success": False, "sent": sent, "failed": failed}
     for r in recipients:
         try:
-            client.send(to=r, subject=title, body_text=body, attachments=files)
+            client.send(
+                to=r,
+                subject=title,
+                body_text=body,
+                body_html=body_html or None,
+                attachments=files,
+            )
             sent.append(r)
         except Exception as exc:
             slog.error("邮件发送失败 to=%s: %s", r, exc)

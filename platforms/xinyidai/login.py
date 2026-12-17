@@ -10,12 +10,14 @@
 """
 
 import base64
+import json
 import os
 import tempfile
 import time
 
 from sudi_rpa import logger as slog
 
+from sudi_rpa.platforms.xinyidai.login_errors import classify_login_texts
 from sudi_rpa.platforms.xinyidai.ocr import universal_validate
 from sudi_rpa.platforms.xinyidai.const import SERVER_BASE, DEFAULT_ORG_CODE, HOME_PAGE, LOGIN_KIND
 
@@ -119,6 +121,74 @@ if (!text) return 'NO';
 // 验证码错误由登录重试逻辑处理，不作为不可恢复的登录失败。
 if (text.indexOf('验证码') !== -1) return 'NO';
 return 'YES';
+"""
+
+# 读取当前页面可见的登录提示（含 #msg_js 与常见弹窗/错误容器），返回 JSON：
+# {"msg_js": "...", "texts": ["..."]}。不可见节点不参与判断，避免旧文案造成误判。
+_LOGIN_ERROR_TEXT_SCRIPT = r"""
+(function(){
+  function visible(node){
+    try {
+      var style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      var rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+    } catch (e) {
+      return false;
+    }
+    return true;
+  }
+  function textOf(node){
+    return (node.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+  var selectors = '#msg_js, .alert, .help-inline, .control-group.error, .error, .jbox-content';
+  var nodes = document.querySelectorAll(selectors);
+  var texts = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var node = nodes[i];
+    if (!visible(node)) continue;
+    var text = textOf(node);
+    if (!text) continue;
+    var duplicate = false;
+    for (var j = 0; j < texts.length; j++) {
+      if (texts[j] === text || texts[j].indexOf(text) !== -1) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) continue;
+    texts.push(text);
+    if (texts.length >= 8) break;
+  }
+  var msgNode = document.querySelector('#msg_js');
+  var msgText = (msgNode && visible(msgNode)) ? textOf(msgNode) : '';
+  return JSON.stringify({msg_js: msgText, texts: texts});
+})()
+"""
+
+# 提交后是否已经离开 CAS 登录页（登录表单不可见且 URL 不再指向 /cas/login）。
+# 用于无机构代码时只判定“认证是否成功”，避免把登录成功绑定到具体机构。
+_POST_LOGIN_PAGE_SCRIPT = r"""
+(function(){
+  function visible(node){
+    try {
+      var style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      var rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+    } catch (e) {
+      return false;
+    }
+    return true;
+  }
+  var loginBtn = document.querySelector('#login');
+  if (loginBtn && visible(loginBtn)) return 'NO';
+  var user = document.querySelector('#username');
+  if (user && visible(user)) return 'NO';
+  var href = String(location.href || '').toLowerCase();
+  if (href.indexOf('/cas/login') !== -1) return 'NO';
+  return 'YES';
+})()
 """
 
 # 仍停留在 CAS 登录表单时不应发起 logout（失败未进站、旧壳仍会调 logout）
@@ -352,6 +422,51 @@ def _msg_js_text() -> str:
         return ""
 
 
+def _visible_login_error_payload():
+    """读取可见登录提示，返回 ``(msg_js_text, texts)``。"""
+    try:
+        raw = _web().execute_script(_LOGIN_ERROR_TEXT_SCRIPT)
+    except Exception as exc:
+        slog.warning("读取可见登录错误提示失败: %s", exc)
+        return "", []
+    if not raw:
+        return "", []
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return str(raw).strip(), []
+    if not isinstance(data, dict):
+        return "", []
+    msg_js = str(data.get("msg_js") or "").strip()
+    texts = [
+        str(item).strip()
+        for item in (data.get("texts") or [])
+        if str(item or "").strip()
+    ]
+    return msg_js, texts
+
+
+def _detect_login_error():
+    """检测当前页面错误提示，返回 ``(status, text)``；无错误返回 ``("", "")``。"""
+    msg_js, texts = _visible_login_error_payload()
+    status, matched = classify_login_texts(texts)
+    if status:
+        return status, matched
+    if msg_js:
+        # #msg_js 有可见文本但未命中已知规则：保留原文，交给上层按未知错误展示。
+        return "unknown_error", msg_js
+    return "", ""
+
+
+def _post_login_page_present() -> bool:
+    """判断提交登录后是否已离开 CAS 登录表单。"""
+    try:
+        return _web().execute_script(_POST_LOGIN_PAGE_SCRIPT) == "YES"
+    except Exception as exc:
+        slog.warning("判断是否离开 CAS 登录页失败: %s", exc)
+        return False
+
+
 _LOGIN_STATUS_FALLBACK = {
     "password_change_required": "登录后需修改密码，请人工处理后重试",
     "fail": "登录未成功：验证码重试用尽或未检测到目标机构",
@@ -565,6 +680,255 @@ def login(username, password, org_code=None):
         return 'fail'
     slog.error('登录失败：未检测到目标机构')
     return 'fail'
+
+
+def probe_login(username, password, org_code=None):
+    """结构化登录探测，供账密检测等需要区分失败原因的场景使用。
+
+    ``org_code`` 为空时只确认能否通过认证（不要求匹配某个机构）；提供时在认证
+    成功后继续校验目标机构是否可选并生效。不改变 ``login()`` 的既有返回契约。
+
+    返回 dict，关键字段：
+      status: success / invalid_credentials / account_locked / account_disabled /
+              password_change_required / password_expired / org_not_available /
+              captcha_failed / unknown_error / fail
+      ok: 仅 status == "success" 时为 True
+      message / raw_message: 展示原因与平台原文（若平台有提示）
+      authenticated: 是否已通过认证（改密页、登录后页面均算通过）
+      org_checked / org_ok / org_code: 机构校验情况
+      stage: credentials / captcha / post_login / org
+      captcha_attempts: 实际提交登录的次数
+
+    只对验证码错误重试；出现密码错误、账号锁定等提示立即返回，不重复提交凭据。
+    """
+    target_org_code = str(org_code or "").strip()
+    check_org = bool(target_org_code)
+    result = {
+        "status": "fail",
+        "ok": False,
+        "message": "",
+        "raw_message": "",
+        "stage": "credentials",
+        "authenticated": False,
+        "org_checked": check_org,
+        "org_code": target_org_code,
+        "org_ok": None,
+        "captcha_attempts": 0,
+    }
+    submitted = 0
+
+    def _finish(
+        status,
+        message="",
+        *,
+        raw_message="",
+        stage="credentials",
+        authenticated=False,
+        org_ok=None,
+        ok=False,
+    ):
+        result.update(
+            {
+                "status": status,
+                "ok": bool(ok),
+                "message": str(message or ""),
+                "raw_message": str(raw_message or ""),
+                "stage": stage,
+                "authenticated": bool(authenticated),
+                "org_ok": org_ok,
+                "captcha_attempts": submitted,
+            }
+        )
+        return result
+
+    slog.info(
+        "登录探测开始：username=%s org_code=%s",
+        username,
+        target_org_code or "(不校验机构)",
+    )
+    login_fill_credentials(username=username, password=password)
+    slog.info("登录凭据已填充，开始验证码识别")
+    time.sleep(1)
+    for attempt_count in range(1, _CAPTCHA_ATTEMPTS_PER_PAGE + 1):
+        slog.info(
+            "登录探测尝试：attempt=%d/%d",
+            attempt_count,
+            _CAPTCHA_ATTEMPTS_PER_PAGE,
+        )
+        captcha_path = login_captcha_to_temp()
+        res = _normalize_captcha(universal_validate(img_path=captcha_path))
+        if not _captcha_is_valid(res):
+            retry_count = 0
+            while retry_count < 3 and not _captcha_is_valid(res):
+                captcha_path = login_captcha_to_temp()
+                res = _normalize_captcha(universal_validate(img_path=captcha_path))
+                retry_count += 1
+        if not _captcha_is_valid(res):
+            slog.warning("登录探测：验证码仍无效，放弃本次提交")
+            continue
+        login_fill_security(value=res)
+        time.sleep(1)
+        login_click()
+        submitted += 1
+        time.sleep(1)
+        if login_force_offline_present():
+            slog.warning("登录探测：检测到强制下线提示，执行强制下线")
+            login_click_force_offline()
+            time.sleep(1)
+        if login_password_change_present():
+            slog.warning("登录探测：登录后需修改密码")
+            return _finish(
+                "password_change_required",
+                "登录后需修改密码",
+                stage="post_login",
+                authenticated=True,
+            )
+        err_status, err_text = _detect_login_error()
+        if err_status == "captcha_error":
+            slog.warning("登录探测：验证码错误，进入下一次尝试")
+            continue
+        if err_status:
+            if err_status == "password_change_required":
+                return _finish(
+                    err_status,
+                    err_text or "登录后需修改密码",
+                    raw_message=err_text,
+                    stage="post_login",
+                    authenticated=True,
+                )
+            slog.error("登录探测被拒绝：status=%s message=%s", err_status, err_text)
+            return _finish(
+                err_status,
+                err_text or err_status,
+                raw_message=err_text,
+            )
+        slog.info("登录探测：未检测到错误提示")
+        break
+    else:
+        return _finish(
+            "captcha_failed",
+            "验证码处理失败，未能完成登录判定",
+            stage="captcha",
+        )
+
+    # 登录提交后等待页面跳转，同时持续检查修改密码页、错误提示与机构页。
+    org_state = "none"
+    post_login_seen = False
+    for _ in range(_ORG_WAIT_ATTEMPTS):
+        if login_password_change_present():
+            slog.warning("登录探测：登录后检测到修改密码页")
+            return _finish(
+                "password_change_required",
+                "登录后需修改密码",
+                stage="post_login",
+                authenticated=True,
+            )
+        err_status, err_text = _detect_login_error()
+        if err_status and err_status != "captcha_error":
+            if err_status == "password_change_required":
+                return _finish(
+                    err_status,
+                    err_text or "登录后需修改密码",
+                    raw_message=err_text,
+                    stage="post_login",
+                    authenticated=True,
+                )
+            return _finish(
+                err_status,
+                err_text or err_status,
+                raw_message=err_text,
+            )
+        if check_org:
+            if login_org_selected(target_org_code):
+                slog.info("登录探测成功：机构%s已经生效", target_org_code)
+                return _finish(
+                    "success",
+                    "登录成功",
+                    stage="org",
+                    authenticated=True,
+                    org_ok=True,
+                    ok=True,
+                )
+            if login_org_present(target_org_code):
+                org_state = "choice"
+                break
+        if _post_login_page_present():
+            post_login_seen = True
+            if not check_org:
+                slog.info("登录探测成功：已进入登录后页面（未校验机构）")
+                return _finish(
+                    "success",
+                    "登录成功（未校验机构）",
+                    stage="post_login",
+                    authenticated=True,
+                    ok=True,
+                )
+        time.sleep(0.5)
+
+    if org_state == "choice":
+        for click_attempt in range(1, _ORG_CLICK_ATTEMPTS + 1):
+            click_result = login_click_org(target_org_code)
+            if click_result == "OK":
+                for _ in range(_ORG_WAIT_ATTEMPTS):
+                    if login_password_change_present():
+                        return _finish(
+                            "password_change_required",
+                            "登录后需修改密码",
+                            stage="post_login",
+                            authenticated=True,
+                            org_ok=False,
+                        )
+                    if login_org_selected(target_org_code):
+                        slog.info(
+                            "登录探测成功：已选择并确认机构%s",
+                            target_org_code,
+                        )
+                        return _finish(
+                            "success",
+                            "登录成功",
+                            stage="org",
+                            authenticated=True,
+                            org_ok=True,
+                            ok=True,
+                        )
+                    time.sleep(0.5)
+            slog.warning(
+                "机构%s点击未确认生效：attempt=%d/%d result=%s",
+                target_org_code,
+                click_attempt,
+                _ORG_CLICK_ATTEMPTS,
+                click_result,
+            )
+            time.sleep(0.5)
+        return _finish(
+            "org_not_available",
+            "已登录，但机构%s选择未生效" % target_org_code,
+            stage="org",
+            authenticated=True,
+            org_ok=False,
+        )
+
+    if check_org and post_login_seen:
+        return _finish(
+            "org_not_available",
+            "已登录，但未找到目标机构%s" % target_org_code,
+            stage="org",
+            authenticated=True,
+            org_ok=False,
+        )
+    if not check_org and post_login_seen:
+        return _finish(
+            "success",
+            "登录成功（未校验机构）",
+            stage="post_login",
+            authenticated=True,
+            ok=True,
+        )
+    return _finish(
+        "fail",
+        "登录结果未确认：提交后未检测到登录成功页面",
+        stage="post_login",
+    )
 
 
 def logout():
