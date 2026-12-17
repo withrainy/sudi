@@ -7,7 +7,7 @@
 2. 超24小时明细_全量数据：全部省份未妥投明细汇总（一次导出的数据表 3）；
 3. 超24小时明细_筛选后数据：按需求内嵌截图中勾选的未妥投原因筛选；
 4. 违规投递：违规投交包裹柜自提点详情（去掉机构名括号部分）；
-5. 文字：两段通报文字（第一部分投递环节、第二部分违规投递）。
+5. 文字：三段通报文字（总量投递环节、筛选后超24小时明细投递环节、违规投递）。
 
 本模块不登录、不发信，便于离线校验。
 """
@@ -57,6 +57,31 @@ _PARENS_RE = re.compile(r"[（(][^）)]*[）)]")
 def short_province(name: str) -> str:
     """省份名简称：江苏省→江苏、北京市→北京、新疆维吾尔自治区→新疆。"""
     return _PROVINCE_SUFFIX_RE.sub("", (name or "").strip()).strip()
+
+
+_PROVINCE_SHORT_MATCH = sorted(
+    ((short_province(province), province) for province in PROVINCES),
+    key=lambda item: -len(item[0]),
+)
+
+
+def province_short_from_text(text: str) -> str:
+    """从明细「投递省」值（如 广东省寄递事业部 / 新疆区寄递事业部）提取省份简称。"""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    for province in PROVINCES:
+        if raw == province or raw.startswith(province):
+            return short_province(province)
+    for short, _province in _PROVINCE_SHORT_MATCH:
+        if short and short in raw:
+            return short
+    cleaned = raw
+    for suffix in ("寄递事业部", "速递物流公司", "寄递事业部"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)]
+            break
+    return short_province(cleaned)
 
 
 def strip_parentheses(name: str) -> str:
@@ -403,6 +428,20 @@ def _org_display(province_full: str, org_name: str) -> str:
     return clean
 
 
+def _org_display_from_short(
+    province_short: str, province_raw: str, org_name: str
+) -> str:
+    """明细表机构显示名：省份简称 + 机构名（去括号内容，已带省名不重复）。"""
+    clean = strip_parentheses(org_name)
+    if not clean:
+        return ""
+    if province_short and not clean.startswith(province_short) and not (
+        province_raw and clean.startswith(province_raw)
+    ):
+        return province_short + clean
+    return clean
+
+
 def _format_qty(value: float) -> str:
     if abs(value - round(value)) < 1e-9:
         return str(int(round(value)))
@@ -499,10 +538,63 @@ def _violation_org_display(row: ViolationRow) -> str:
     return province + org
 
 
-def build_notice_part2(
+def build_notice_part2(detail_rows: Sequence[DetailRow]) -> str:
+    """第二段通报：sheet3 超24小时明细_筛选后数据 的投递环节统计。"""
+    total = len(detail_rows)
+    letter_count = sum(
+        1
+        for row in detail_rows
+        if "录取通知书" in (row.product_kind or "")
+    )
+    student_count = sum(
+        1
+        for row in detail_rows
+        if "学生档案" in (row.product_kind or "")
+    )
+
+    province_counts: dict[str, int] = {}
+    org_counts: dict[str, int] = {}
+    for row in detail_rows:
+        short = province_short_from_text(row.province)
+        if short:
+            province_counts[short] = province_counts.get(short, 0) + 1
+        name = _org_display_from_short(short, row.province, row.org_name)
+        if name:
+            org_counts[name] = org_counts.get(name, 0) + 1
+
+    province_items = sorted(
+        province_counts.items(), key=lambda item: -item[1]
+    )[:NOTICE_TOP_N]
+    org_items = sorted(org_counts.items(), key=lambda item: -item[1])[
+        :NOTICE_TOP_N
+    ]
+
+    def _items_text(items, template):
+        if not items:
+            return "无"
+        return "、".join(
+            template.format(name=name, count=_format_qty(count))
+            for name, count in items
+        ) + "、"
+
+    return "\n".join(
+        [
+            NOTICE_PART1_TEMPLATE.format(
+                total=_format_qty(total),
+                letter=_format_qty(letter_count),
+                student=_format_qty(student_count),
+            ),
+            NOTICE_PROVINCE_HEADING
+            + _items_text(province_items, NOTICE_PROVINCE_ITEM),
+            NOTICE_ORG_HEADING + _items_text(org_items, NOTICE_ORG_ITEM),
+        ]
+    )
+
+
+def build_notice_part3(
     data_date: str, violation_rows: Sequence[ViolationRow]
 ) -> str:
-    """第二段通报：违规投交包裹柜/自提点（查询日期为 data_date - 1）。"""
+    """第三段通报：违规投交包裹柜/自提点（查询日期为 data_date - 1）。"""
     day = dt.date.fromisoformat((data_date or "").strip()[:10]) - dt.timedelta(
         days=1
     )
@@ -617,6 +709,7 @@ class ReportResult:
     output_path: str
     part1: str
     part2: str
+    part3: str
     notice_text: str
     stats: dict[str, object] = field(default_factory=dict)
 
@@ -630,7 +723,7 @@ def build_report(
     violation_path: str,
     output_path: str,
 ) -> ReportResult:
-    """读取四张原始表，生成结果工作簿并返回两段通报文字。"""
+    """读取四张原始表，生成结果工作簿并返回三段通报文字。"""
     for label, path in (
         ("学生档案汇总表", student_path),
         ("录取通知书汇总表", letter_path),
@@ -656,8 +749,9 @@ def build_report(
     ]
 
     part1 = build_notice_part1(student_rows, letter_rows)
-    part2 = build_notice_part2(data_date, violation_rows)
-    notice_text = part1 + "\n\n" + part2
+    part2 = build_notice_part2(filtered_detail_rows)
+    part3 = build_notice_part3(data_date, violation_rows)
+    notice_text = part1 + "\n\n" + part2 + "\n\n" + part3
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -680,6 +774,7 @@ def build_report(
     ws = wb.create_sheet(SHEET_NOTICE)
     ws["A1"] = part1
     ws["A7"] = part2
+    ws["A13"] = part3
 
     parent = os.path.dirname(output_path)
     if parent:
@@ -703,13 +798,14 @@ def build_report(
         output_path=output_path,
         part1=part1,
         part2=part2,
+        part3=part3,
         notice_text=notice_text,
         stats=stats,
     )
 
 
 def read_notice_text(result_path: str) -> str:
-    """从已生成的结果文件 sheet「文字」回读两段通报正文。"""
+    """从已生成的结果文件 sheet「文字」回读三段通报正文。"""
     if not os.path.isfile(result_path):
         return ""
     wb = openpyxl.load_workbook(result_path, data_only=True, read_only=True)
@@ -719,6 +815,7 @@ def read_notice_text(result_path: str) -> str:
         ws = wb[SHEET_NOTICE]
         part1 = ws["A1"].value or ""
         part2 = ws["A7"].value or ""
-        return "\n\n".join(str(x) for x in (part1, part2) if x)
+        part3 = ws["A13"].value or ""
+        return "\n\n".join(str(x) for x in (part1, part2, part3) if x)
     finally:
         wb.close()

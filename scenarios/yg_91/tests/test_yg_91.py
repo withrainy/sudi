@@ -157,10 +157,13 @@ class TestReport(unittest.TestCase):
             self.assertIn("投递环节：147件（高录32件/学生档案115件）", result.part1)
             self.assertIn("突出省份：山西（20件）", result.part1)
             self.assertIn("突出机构：", result.part1)
-            self.assertIn("12月14日", result.part2)
-            self.assertIn("违规投递省份：河南（1件）", result.part2)
-            self.assertIn("二、学生档案违规投递机构", result.part2)
-            self.assertIn("河南省郑州市双铺路揽投部（收投）——1件", result.part2)
+            self.assertIn("投递环节：2件（高录1件/学生档案1件）", result.part2)
+            self.assertIn("突出省份：山西（1件）、江西（1件）、", result.part2)
+            self.assertIn("山西天镇县镇远路揽投部(1件)", result.part2)
+            self.assertIn("12月14日", result.part3)
+            self.assertIn("违规投递省份：河南（1件）", result.part3)
+            self.assertIn("二、学生档案违规投递机构", result.part3)
+            self.assertIn("河南省郑州市双铺路揽投部（收投）——1件", result.part3)
 
             wb = openpyxl.load_workbook(output, data_only=True)
             self.assertEqual(
@@ -203,6 +206,7 @@ class TestReport(unittest.TestCase):
             notice = wb[SHEET_NOTICE]
             self.assertEqual(notice["A1"].value, result.part1)
             self.assertEqual(notice["A7"].value, result.part2)
+            self.assertEqual(notice["A13"].value, result.part3)
             self.assertEqual(read_notice_text(output), result.notice_text)
 
     def test_report_ignores_unknown_province_name_variants(self):

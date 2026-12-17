@@ -213,7 +213,10 @@ DETAIL_FILTER_REASONS = frozenset(
 
 TOTAL_ROW_NAMES = frozenset({"合计", "总计", "全国合计"})
 
-# ---------------- 通报文字（对齐需求示例格式） ----------------
+# ---------------- 通报文字（对齐需求示例格式，2026-12-16 修改版） ----------------
+# 第一部分：总量（sheet1）投递环节
+# 第二部分：超24小时明细_筛选后数据（sheet3）投递环节
+# 第三部分：违规投递（sheet4）
 NOTICE_PART1_TEMPLATE = "投递环节：{total}件（高录{letter}件/学生档案{student}件）"
 NOTICE_PROVINCE_HEADING = "突出省份："
 NOTICE_ORG_HEADING = "突出机构："
