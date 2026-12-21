@@ -22,6 +22,7 @@ from sudi_rpa.runner import (
     execute_step,
     list_demands,
     list_step_codes,
+    logout,
     plan_step,
     resolve_step_code,
     run_scenario,
@@ -31,6 +32,7 @@ from sudi_rpa.runner import (
 __all__ = [
     "plan_step",
     "execute_step",
+    "logout",
     "run_step",
     "run_scenario",
     "run_mailbox_extranet",

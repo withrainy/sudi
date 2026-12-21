@@ -8,6 +8,7 @@ from sudi_rpa.platforms.quality_platform.login import (
     LOGIN_KIND,
     SYS_TYPE_CANDIDATES,
     login,
+    logout,
 )
 
-__all__ = ["LOGIN_KIND", "HOME_PAGE", "SYS_TYPE_CANDIDATES", "login"]
+__all__ = ["LOGIN_KIND", "HOME_PAGE", "SYS_TYPE_CANDIDATES", "login", "logout"]

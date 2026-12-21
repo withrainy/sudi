@@ -302,3 +302,40 @@ def login(
         return False
     log_info("登录成功，已进入系统")
     return True
+
+
+_CLICK_AVATAR = """
+var el = document.evaluate(
+  '//div[contains(@class,"avatar-wrapper")]', document, null,
+  XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+if(!el) return 'NO';
+el.click();
+return 'OK';
+"""
+
+_CLICK_QUALITY_LOGOUT = """
+var el = document.evaluate(
+  '//span[text()="退出登录"]', document, null,
+  XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+if(!el) return 'NO';
+el.click();
+return 'OK';
+"""
+
+
+def logout(web_client=None) -> bool:
+    """退出服质：点头像下拉，再点「退出登录」。未进系统则跳过。"""
+    wc = resolve_web_client(web_client)
+    if not already_in_system(wc):
+        slog.info("当前未登录服质，跳过注销")
+        return False
+    if wc.execute_script(_CLICK_AVATAR) != "OK":
+        slog.warning("服质未找到头像下拉，跳过注销")
+        return False
+    time.sleep(1)
+    if wc.execute_script(_CLICK_QUALITY_LOGOUT) != "OK":
+        slog.warning("服质未找到退出登录")
+        return False
+    slog.info("服质已点击退出登录")
+    time.sleep(1)
+    return True

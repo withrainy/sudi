@@ -4,7 +4,7 @@
 推荐壳编排（新一代及后续内网壳）：
   1. ``plan_step`` —— 是否继续、是否开浏览器、待跑 work_items（不登录）
   2. 若 ``continue`` 为假 → 按 ``ok``/``code`` ``stop_success`` / ``stop_failure``
-  3. 若需浏览器 → 开浏览器 → ``execute_step``（登录/业务）→ ``logged_in`` 则注销
+  3. 若需浏览器 → 开浏览器 → ``execute_step``（登录/业务）→ ``logged_in`` 则 ``logout``
   4. ``summarize(outcomes)`` → stop_*
 
 ``run_step`` 仍返回 ``list[outcome]``，兼容旧服质壳；新壳请用 ``plan_step`` + ``execute_step``。
@@ -173,6 +173,64 @@ def _session_logged_in(session: Mapping[str, Any] | None) -> bool:
     if not isinstance(by_kind, Mapping):
         return False
     return any(bool(v) for v in by_kind.values())
+
+
+def _session_login_kinds(session: Mapping[str, Any] | None) -> list[str]:
+    if not isinstance(session, Mapping):
+        return []
+    by_kind = session.get("by_login_kind")
+    if not isinstance(by_kind, Mapping):
+        return []
+    return [str(kind).strip() for kind, flag in by_kind.items() if flag and str(kind).strip()]
+
+
+def _logout_handler(login_kind: str):
+    kind = (login_kind or "").strip()
+    if kind == "xinyidai":
+        from sudi_rpa.platforms.xinyidai.login import logout as _logout
+
+        return _logout
+    if kind == "crm":
+        from sudi_rpa.platforms.crm.login import logout as _logout
+
+        return _logout
+    if kind == "quality_platform":
+        from sudi_rpa.platforms.quality_platform.login import logout as _logout
+
+        return _logout
+    return None
+
+
+def logout(login_kinds: Any = None) -> dict[str, Any]:
+    """壳通用注销入口。按本次 ``login_kinds`` 分发到各平台，壳不感知具体注销方式。
+
+    ``login_kinds`` 可以是 ``execute_step`` 的返回 dict、kind 列表，或单个 kind 字符串。
+    """
+    if isinstance(login_kinds, Mapping):
+        login_kinds = login_kinds.get("login_kinds")
+    kinds: list[str] = []
+    if isinstance(login_kinds, str):
+        kinds = [login_kinds.strip()] if login_kinds.strip() else []
+    elif isinstance(login_kinds, (list, tuple)):
+        kinds = [str(item).strip() for item in login_kinds if str(item).strip()]
+    done: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for kind in kinds:
+        handler = _logout_handler(kind)
+        if handler is None:
+            slog.info("login_kind=%s 无注销实现，跳过", kind)
+            skipped.append(kind)
+            continue
+        try:
+            ok = bool(handler())
+            done.append({"kind": kind, "ok": ok})
+            slog.info("已注销 login_kind=%s ok=%s", kind, ok)
+        except Exception as exc:  # noqa: BLE001
+            slog.warning("注销失败 login_kind=%s: %s", kind, exc)
+            done.append({"kind": kind, "ok": False, "error": str(exc)})
+    if not kinds:
+        slog.info("本次无 login_kind，跳过注销")
+    return {"ok": True, "done": done, "skipped": skipped}
 
 
 def _normalize_work_item(raw: Any, *, step_code: str, demand: str, entry: str) -> dict[str, Any]:
@@ -540,6 +598,7 @@ def execute_step(
     返回：
       outcomes: list[dict]
       logged_in: bool   # 是否已成功登录（壳据此决定注销，无需写 glv）
+      login_kinds: list[str]  # 本次成功登录的 login_kind，供通用 logout 分发
       ok: bool
       message: str
       code: str
@@ -551,6 +610,7 @@ def execute_step(
         return {
             "outcomes": outcomes,
             "logged_in": False,
+            "login_kinds": [],
             "ok": False,
             "code": "config_error",
             "message": outcomes[0].get("message") if outcomes else "步骤代码为空",
@@ -585,6 +645,7 @@ def execute_step(
         return {
             "outcomes": outcomes,
             "logged_in": False,
+            "login_kinds": [],
             "ok": False,
             "code": "config_error",
             "message": str(exc),
@@ -595,12 +656,14 @@ def execute_step(
     except LoginError as exc:
         slog.error("登录失败中止后续: %s", exc)
         outcomes = _login_error_outcomes(exc, step_code=codes[0] if codes else "")
-        logged_in = False
+        logged_in = _session_logged_in(session)
+        login_kinds = _session_login_kinds(session)
         if store is not None and store_result_key:
             store[store_result_key] = outcomes
         return {
             "outcomes": outcomes,
             "logged_in": logged_in,
+            "login_kinds": login_kinds,
             "ok": False,
             "code": str(exc.code or "login_failed"),
             "message": str(exc),
@@ -610,6 +673,7 @@ def execute_step(
         store[store_result_key] = outcomes
 
     logged_in = _session_logged_in(session)
+    login_kinds = _session_login_kinds(session)
     ok = all(bool(o.get("ok")) for o in outcomes) if outcomes else True
     if not outcomes:
         message = "近窗已齐，无需执行"
@@ -632,15 +696,17 @@ def execute_step(
                 break
 
     slog.info(
-        "execute_step 结束 ok=%s logged_in=%s code=%s outcomes=%d",
+        "execute_step 结束 ok=%s logged_in=%s login_kinds=%s code=%s outcomes=%d",
         ok,
         logged_in,
+        login_kinds,
         code,
         len(outcomes),
     )
     return {
         "outcomes": outcomes,
         "logged_in": logged_in,
+        "login_kinds": login_kinds,
         "ok": ok,
         "code": code,
         "message": message,

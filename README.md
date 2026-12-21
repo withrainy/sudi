@@ -57,6 +57,29 @@ outcomes = run_intranet(IntranetConfig(
 
 异常账号（含平台错误原因）生成简易 HTML 报告，**邮件正文直接使用该 HTML**；无异常账号时不发邮件。报告落盘 `{基础文件夹路径}/TY-01/{时间戳}/账号检测结果.html`。步骤码/需求号：`TY-01`；场景包 `scenarios/ty_01/`。
 
+## CRM（platforms/crm）
+
+站点 `http://sd.crm.chinapost.com.cn`。壳用 `OpenBrowserByExtension`。账密来自流程参数「登录信息」（`用户编号` / `用户密码`）；平台地址可留空，包内写死。登录后从页面 `userInfo` 读身份。
+
+帆软内嵌页不点菜单，直接打开：
+
+```text
+{BASE}/WebReport_SD/ReportServer?fine_username=…&crmStaffCode=…&staffName=…&operatorCode=…&orgLevel=…&serviceCode=…&orgId=…&exportFlag=0&reportlet=…[&op=view]
+```
+
+业务条件（统计月份等）不进 URL，开页后在帆软参数面板填写。CRM 自己的 Vue 页用 `open_page('/retention/...')`，通常没有 query。
+
+```python
+from sudi_rpa.platforms.crm import login_from_params, open_report, open_page
+
+# params 即壳传入的流程参数，含「登录信息」
+session = login_from_params(params)
+open_report("ps/jd_fbis/202212_yx/002_….cpt", session["identity"])
+open_page("/retention/customerAlertRiseRule/alertBriefReport")
+```
+
+注销走包内通用入口 `sudi_rpa.logout`，壳不写 CRM 点选步骤。场景包尚未接入；两法（SC-21）后续走本平台层。
+
 ## 版本
 
 包根 ``VERSION`` 为唯一版本源，可读 ``sudi_rpa.__version__``。同步到前置机后改该文件即可核对。
