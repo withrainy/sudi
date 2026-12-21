@@ -32,7 +32,7 @@ sudi_rpa/
 ├── AGENTS.md          # 本文件
 ├── VERSION / README.md
 ├── runner.py / result.py / flow_params.py / …
-├── platforms/         # 按系统：quality_platform / xinyidai …
+├── platforms/         # 按系统：quality_platform / xinyidai / crm …
 ├── toolkit/           # 邮箱/飞书等
 └── scenarios/<slug>/  # 场景包（包名勿 _ 开头）
     ├── __init__.py      # 导出 DEMAND、STEP_CODES、ENTRY_RUNNERS 等
@@ -59,7 +59,7 @@ sudi_rpa/
 1. `scenarios/<slug>/`，导出 `DEMAND`、`STEP_CODES`、`ENTRY_RUNNERS`。  
    - 一步可用 `GJ-8`；多入口可用 `GN-34-日报` / `GN-34-月报`。  
 2. **推荐** `plan_work_items(entry, params) -> list`（空 = 近窗已齐）。  
-3. `NEEDS_BROWSER_ENTRIES`；新一代壳 `OpenBrowserByExtension`；服质壳 `OpenBrowser`。  
+3. `NEEDS_BROWSER_ENTRIES`；新一代 / CRM 壳 `OpenBrowserByExtension`；服质壳 `OpenBrowser`。  
 4. 调度：`runner` 自动发现带 `DEMAND`+`STEP_CODES` 的包。外网邮箱**不写步骤码**，走 `extranet_pipeline` + `ferry_registry`。  
 5. 外网飞书：场景自管并注册 `ferry_feishu` + `FERRY_KEY` + `FERRY_MAIL_EARLIEST`；管线按主题 DEMAND 路由；凭据在壳「配置路径」/`feishu_config.json`。外网 IMAP → `extranet_const`；日志 → `logger`；结果 → `begin_run` / `finish_run`。  
 6. 前置机同步**整个包**（含 `VERSION`）；壳发版 ≠ 包已更新。
@@ -75,8 +75,8 @@ sudi_rpa/
 1. 壳解析日期（`DateParamAutoParse`）→ 写回流程参数（`glv`）；**包不 import glv**。  
 2. `plan_step` → `continue` / `ok` / `code` / `need_browser` / `browser_url` / `work_items`。  
 3. 若需浏览器则打开。  
-4. `execute_step` → `outcomes` + **`logged_in`**；登录失败收成 `login_failed` 并中止后续区间。  
-5. **仅当 `logged_in`** 注销。  
+4. `execute_step` → `outcomes` + **`logged_in`** + **`login_kinds`**；登录失败收成 `login_failed` 并中止后续区间。  
+5. **仅当 `logged_in`** 调用通用入口 `logout(execute_step结果)`；具体系统怎么注销由包内按 `login_kinds` 分发，壳不 import 某一平台的 logout。  
 6. `summarize` → `stop_success` / `stop_failure`。
 
 兼容：旧服质壳可用 `browser_open_plan` + `run_step`（返回 `list[outcome]`）。

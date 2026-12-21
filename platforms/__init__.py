@@ -3,4 +3,5 @@
 
 - ``quality_platform``：服质
 - ``xinyidai``：新一代寄递
+- ``crm``：CRM（登录、身份、打开内嵌页）
 """
