@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 BASE = "http://sd.crm.chinapost.com.cn"
+SERVER_BASE = BASE
 HOME_PAGE = BASE
 REPORT_PATH = "/WebReport_SD/ReportServer"
 LOGIN_KIND = "crm"
+USER_INFO_KEY = "USER_INFO"
 OCR_HOST = "http://10.3.51.75:8600"
 OCR_PATH = "/api/v1/ocr/universal"
 OCR_TIMEOUT = 30

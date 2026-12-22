@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Mapping
 
@@ -12,7 +13,7 @@ from sudi_rpa import logger as slog
 from sudi_rpa.errors import LoginError
 from sudi_rpa.flow_params import first_mapping, login_info
 from sudi_rpa.platforms.crm.captcha import check_available, read_captcha_text
-from sudi_rpa.platforms.crm.const import HOME_PAGE
+from sudi_rpa.platforms.crm.const import HOME_PAGE, USER_INFO_KEY
 from sudi_rpa.platforms.crm.identity import build_identity, storage_keys, wait_user_profile
 from sudi_rpa.platforms.crm.login_page import is_fatal, read_login_feedback, refresh_captcha
 
@@ -336,3 +337,82 @@ def logout() -> bool:
         return True
     slog.warning("CRM 注销后未点到确认：%s", confirm.get("reason"))
     return False
+
+
+# ================= CRM sessionStorage.USER_INFO =================
+
+_REQUIRED_KEYS = (
+    "username",
+    "orgLevel",
+    "serviceCode",
+    "crmStaffCode",
+    "orgId",
+)
+
+_JS_READ_USER_INFO = r"""
+return (function(){
+  try{
+    var raw = sessionStorage.getItem('%s');
+    if(raw === null || raw === undefined) return '';
+    return String(raw);
+  }catch(e){
+    return 'SESSION_ERROR:' + String(e && e.message || e);
+  }
+})();
+""" % USER_INFO_KEY
+
+
+def resolve_web_client(web_client=None):
+    if web_client is not None:
+        return web_client
+    from packages.webdriver import webClient
+
+    return webClient
+
+
+def _parse_user_info(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    text = str(raw or "").strip()
+    if not text or text.startswith("SESSION_ERROR:"):
+        return {}
+    try:
+        data = json.loads(text)
+    except Exception:
+        return {}
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except Exception:
+            return {}
+    if isinstance(data, dict):
+        return data
+    return {}
+
+
+def read_user_info(web_client=None) -> dict[str, Any]:
+    """读取 sessionStorage.USER_INFO，返回 dict。"""
+    wc = resolve_web_client(web_client)
+    try:
+        raw = wc.execute_script(_JS_READ_USER_INFO)
+    except Exception as exc:  # noqa: BLE001
+        slog.warning("读取 CRM sessionStorage.USER_INFO 失败: %s", exc)
+        return {}
+    return _parse_user_info(raw)
+
+
+def user_info_missing_fields(info: dict[str, Any] | None) -> list[str]:
+    data = info if isinstance(info, dict) else {}
+    missing: list[str] = []
+    for key in _REQUIRED_KEYS:
+        value = data.get(key)
+        if value is None or str(value).strip() == "":
+            missing.append(key)
+    staff_code = data.get("staffCode") or data.get("code")
+    if staff_code is None or str(staff_code).strip() == "":
+        missing.append("staffCode")
+    return missing
+
+
+def user_info_complete(info: dict[str, Any] | None) -> bool:
+    return not user_info_missing_fields(info)
