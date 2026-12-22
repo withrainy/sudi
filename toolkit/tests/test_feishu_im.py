@@ -28,6 +28,8 @@ def basic_handler(extra=None):
                 return result
         if method == "POST" and url.endswith("/im/v1/files"):
             return ok({"data": {"file_key": "fk_1"}})
+        if method == "POST" and url.endswith("/im/v1/images"):
+            return ok({"data": {"image_key": "img_1"}})
         if method == "POST" and url.endswith("/im/v1/messages"):
             return ok({"data": {"message_id": "om_1"}})
         raise AssertionError(f"未路由：{method} {url}")
@@ -104,6 +106,37 @@ class TestSendFile(unittest.TestCase):
         im = FeishuIM(config, http=FeishuHTTP(config, session=session))
         with self.assertRaises(FileNotFoundError):
             im.upload_file(r"D:\不存在的文件.xlsx")
+
+
+class TestSendImage(unittest.TestCase):
+    def test_upload_then_send_image_message(self):
+        session = FakeSession(basic_handler())
+        config = FeishuConfig(app_id="cli_im_img", app_secret="s", chat_id="oc_room")
+        im = FeishuIM(config, http=FeishuHTTP(config, session=session))
+        with temp_dir("im_img") as folder:
+            path = f"{folder}/结果.png"
+            with open(path, "wb") as handle:
+                handle.write(b"\x89PNG\r\n\x1a\n")
+            im.send_image(path)
+
+        uploads = session.find("POST", "/im/v1/images")
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]["data"]["image_type"], "message")
+        self.assertIn("image", uploads[0]["files"])
+
+        sends = session.find("POST", "/im/v1/messages")
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(sends[0]["json"]["msg_type"], "image")
+        self.assertEqual(
+            json.loads(sends[0]["json"]["content"])["image_key"], "img_1"
+        )
+
+    def test_missing_image_raises(self):
+        session = FakeSession(basic_handler())
+        config = FeishuConfig(app_id="cli_im_img2", app_secret="s", chat_id="oc_room")
+        im = FeishuIM(config, http=FeishuHTTP(config, session=session))
+        with self.assertRaises(FileNotFoundError):
+            im.upload_image(r"D:\不存在的图片.png")
 
 
 class TestListMessages(unittest.TestCase):

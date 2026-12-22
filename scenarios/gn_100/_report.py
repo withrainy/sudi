@@ -23,6 +23,7 @@ import re
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 from openpyxl import load_workbook
+from openpyxl.styles import PatternFill
 
 from sudi_rpa import logger as slog
 from sudi_rpa.scenarios.gn_100._const import (
@@ -42,6 +43,7 @@ from sudi_rpa.scenarios.gn_100._const import (
     TEMPLATE_FILENAMES,
     TITLE_CELL,
     TOTAL_ROW_NAMES,
+    WEEKEND_FILL_COLOR,
     WEEKDAY_CN,
     WEEKDAY_COL,
 )
@@ -51,6 +53,12 @@ from sudi_rpa.scenarios.gn_100._disk import (
 )
 
 _EPOCH = dt.date(1899, 12, 30)
+_WEEKEND_FILL = PatternFill(
+    fill_type="solid",
+    start_color=WEEKEND_FILL_COLOR,
+    end_color=WEEKEND_FILL_COLOR,
+)
+_NO_FILL = PatternFill(fill_type=None)
 
 
 def template_path(kind: str) -> str:
@@ -119,6 +127,11 @@ def _apply_month_layout(ws, kind: str, data_date: str) -> None:
     """按目标数据日调整标题、月份、日期序列/日标签/星期列。"""
     day = _to_date(data_date)
     days_in_month = calendar.monthrange(day.year, day.month)[1]
+    pairs = _header_pairs(ws)
+    last_col = max(
+        (col + 1 for col in pairs.values()),
+        default=ws.max_column or 2,
+    )
     ws[TITLE_CELL] = SHEET_TITLE_TEMPLATES[kind].format(
         date_cn=date_cn(day.isoformat())
     )
@@ -129,10 +142,12 @@ def _apply_month_layout(ws, kind: str, data_date: str) -> None:
     for offset in range(LAST_DAY_ROW - FIRST_DAY_ROW + 1):
         row = FIRST_DAY_ROW + offset
         day_no = offset + 1
+        is_weekend = False
         if day_no <= days_in_month:
             current = dt.date(day.year, day.month, day_no)
             ws["%s%d" % (DATE_COL, row)] = (current - _EPOCH).days
             ws["%s%d" % (DAY_LABEL_COL, row)] = "%d日" % day_no
+            is_weekend = current.weekday() >= 5
             if has_weekday:
                 ws["%s%d" % (WEEKDAY_COL, row)] = WEEKDAY_CN[
                     current.weekday()
@@ -142,6 +157,9 @@ def _apply_month_layout(ws, kind: str, data_date: str) -> None:
             ws["%s%d" % (DAY_LABEL_COL, row)] = None
             if has_weekday:
                 ws["%s%d" % (WEEKDAY_COL, row)] = None
+        fill = _WEEKEND_FILL if is_weekend else _NO_FILL
+        for col in range(2, last_col + 1):
+            ws.cell(row, col).fill = fill
 
 
 def display_values(entry: dict) -> tuple[int, float]:

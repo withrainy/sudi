@@ -125,6 +125,7 @@ PROVINCE_SUFFIXES = (
     "市",
 )
 WEEKDAY_CN = "一二三四五六日"
+WEEKEND_FILL_COLOR = "FFD9D9D9"   # 星期六/星期日行淡灰色填充
 
 # 原始数据校验：每行必须有数量/收入；页面必需表头/标记。
 RAW_REQUIRED_KEYS = ("data_date", "period_start", "period_end", "rows")
@@ -138,8 +139,10 @@ PAGE_READY_TIMEOUT = 60.0
 QUERY_RESULT_TIMEOUT = 90.0
 POLL_INTERVAL = 0.5
 
-# ---------------- 邮件 ----------------
-MAIL_SUBJECT = "【量收日报 {data_date}】"
+# ---------------- 邮件 / 摆渡飞书 ----------------
+# 内网发信主题需符合外网摆渡管线：[demand][module][period][FEISHU]
+SUBJECT_PREFIX = "[GN-100]"
+MAIL_MODULE = "量收日报"
 MAIL_BODY = (
     "您好，\n\n"
     "数据日期 {data_date} 的量收日报已自动完成，请查收附件：\n"

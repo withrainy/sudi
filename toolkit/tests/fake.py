@@ -37,6 +37,7 @@ class FakeSession:
                 "params": kwargs.get("params"),
                 "json": kwargs.get("json"),
                 "data": kwargs.get("data"),
+                "files": kwargs.get("files"),
             }
         )
         return self.handler(method.upper(), url, kwargs)

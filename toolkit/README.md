@@ -70,6 +70,9 @@ feishu.im.send_text("处理完成，共 12 条")
 # 文件
 feishu.im.send_file(r"D:\RPA\结果.xlsx")
 
+# 图片（聊天中直接显示图片）
+feishu.im.send_image(r"D:\RPA\结果.png")
+
 # 多维表格：按主键有则更新、无则新增
 records = [
     {"fields": {"业务名称": "申诉量（件）", "2026-10-08": 1234}},

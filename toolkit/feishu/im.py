@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""飞书 IM：发文本、发文件、拉群消息、下载群文件。
+"""飞书 IM：发文本、发图片、发文件、拉群消息、下载群文件。
 
 对应老代码 ``消息通知.py`` 里的 ``feishu_*`` 一组函数，差异：
 
@@ -148,6 +148,55 @@ class FeishuIM:
         receive_id_type: str = "chat_id",
     ) -> List[Dict[str, Any]]:
         return [self.send_file(path, receive_id, receive_id_type) for path in file_paths]
+
+    # ---------------- 发图片 ----------------
+    def upload_image(self, image_path: str) -> str:
+        """上传图片到飞书 IM，返回 ``image_key``。"""
+        if not os.path.isfile(image_path):
+            raise FileNotFoundError(f"待上传图片不存在：{image_path}")
+        filename, content, content_type = self.http.read_file(image_path)
+        payload = self.auth.call(
+            "POST",
+            "/im/v1/images",
+            data={"image_type": "message"},
+            files={"image": (filename, content, content_type)},
+        )
+        image_key = ((payload.get("data") or {}).get("image_key")) or ""
+        if not image_key:
+            raise RuntimeError(f"飞书上传图片未返回 image_key：{payload}")
+        log.info("飞书图片已上传：%s -> %s", filename, image_key)
+        return image_key
+
+    def send_image(
+        self,
+        image_path: str,
+        receive_id: Optional[str] = None,
+        receive_id_type: str = "chat_id",
+        image_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """上传并发送图片消息（聊天中直接显示图片，不是文件附件）。"""
+        target = self._receive_id(receive_id)
+        key = image_key or self.upload_image(image_path)
+        payload = self.auth.call(
+            "POST",
+            "/im/v1/messages",
+            params={"receive_id_type": receive_id_type},
+            json_body={
+                "receive_id": target,
+                "msg_type": "image",
+                "content": json.dumps({"image_key": key}, ensure_ascii=False),
+            },
+        )
+        log.info("飞书图片已发送 -> %s：%s", target, os.path.basename(image_path))
+        return payload.get("data") or {}
+
+    def send_images(
+        self,
+        image_paths: List[str],
+        receive_id: Optional[str] = None,
+        receive_id_type: str = "chat_id",
+    ) -> List[Dict[str, Any]]:
+        return [self.send_image(path, receive_id, receive_id_type) for path in image_paths]
 
     # ---------------- 拉群消息 ----------------
     def iter_messages(

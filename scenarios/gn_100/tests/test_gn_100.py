@@ -9,9 +9,16 @@ import shutil
 import unittest
 import uuid
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import openpyxl
 
+from sudi_rpa import contracts
+from sudi_rpa.scenarios.gn_100 import (
+    FERRY_KEY,
+    FERRY_MAIL_EARLIEST,
+    ferry_feishu,
+)
 from sudi_rpa.scenarios.gn_100._config import config_for_entry
 from sudi_rpa.scenarios.gn_100._const import (
     DATA1,
@@ -32,6 +39,7 @@ from sudi_rpa.scenarios.gn_100._disk import (
     scene_day_dir,
 )
 from sudi_rpa.scenarios.gn_100._handler import Gn100Handler
+from sudi_rpa.scenarios.gn_100._image import result_sheet_and_range
 from sudi_rpa.scenarios.gn_100._page import (
     build_query_config,
     extract_access_url,
@@ -42,6 +50,7 @@ from sudi_rpa.scenarios.gn_100._report import (
     display_values,
     raw_files_complete,
     read_raw_xlsx,
+    template_path,
 )
 
 _ROOT = os.path.abspath(
@@ -106,6 +115,16 @@ class TestDatesAndPlan(unittest.TestCase):
         self.assertEqual(
             result_file_name(DATA2, "2026-12-20"),
             "2.快包TOP6省份量价表（12月21日）.xlsx",
+        )
+
+    def test_result_image_range_from_templates(self):
+        self.assertEqual(
+            result_sheet_and_range(template_path(DATA1)),
+            ("展示表（新）", "C4:V38"),
+        )
+        self.assertEqual(
+            result_sheet_and_range(template_path(DATA2)),
+            ("展示表（新）", "C4:Q38"),
         )
 
     def test_plan_no_history_only_latest(self):
@@ -190,6 +209,110 @@ class TestQueryConfig(unittest.TestCase):
         self.assertEqual(cfg2["prod_class_name"], "快递包裹")
 
 
+class TestFerryFeishu(unittest.TestCase):
+    def test_mail_subject_and_body_for_extranet_pipeline(self):
+        with _temp_dir() as tmp:
+            handler = Gn100Handler(
+                data_date="2026-12-20",
+                work_dir=tmp,
+                recipients=["a@b.com"],
+            )
+            title = handler._mail_title("2026-12-20")
+            parsed = contracts.parse_ferry_subject(title)
+            self.assertEqual(parsed.get("demand"), "GN-100")
+            self.assertEqual(parsed.get("module"), "量收日报")
+            self.assertEqual(parsed.get("period"), "2026-12-20~2026-12-20")
+            body = handler._mail_body("2026-12-20")
+            self.assertIn(contracts.FERRY_META_BEGIN, body)
+            content = contracts.strip_ferry_meta(body)
+            self.assertIn(
+                result_file_name(DATA1, "2026-12-20"), content
+            )
+
+    def test_ferry_feishu_sends_result_attachments(self):
+        class FakeIm:
+            def __init__(self):
+                self.texts = []
+                self.files = []
+                self.images = []
+
+            def send_text(self, text):
+                self.texts.append(text)
+
+            def send_file(self, path):
+                self.files.append(path)
+
+            def send_image(self, path):
+                self.images.append(path)
+
+        class FakeFeishu:
+            def __init__(self):
+                self.im = FakeIm()
+
+        with _temp_dir() as tmp:
+            path1 = os.path.join(tmp, "1.特快业务TOP8省量收日通报（12月21日）.xlsx")
+            path2 = os.path.join(tmp, "2.快包TOP6省份量价表（12月21日）.xlsx")
+            for path in (path1, path2):
+                with open(path, "wb") as handle:
+                    handle.write(b"xlsx")
+            fake = FakeFeishu()
+            cfg = {
+                "key": FERRY_KEY,
+                "group_name": "量收日报群",
+                "config_path": os.path.join(tmp, "feishu_config.json"),
+            }
+            png1 = os.path.splitext(path1)[0] + ".png"
+            png2 = os.path.splitext(path2)[0] + ".png"
+            with (
+                patch(
+                    "sudi_rpa.scenarios.gn_100._ferry.resolve_feishu_by_key",
+                    return_value=cfg,
+                ),
+                patch(
+                    "sudi_rpa.scenarios.gn_100._ferry.credentials_ok",
+                    return_value=True,
+                ),
+                patch(
+                    "sudi_rpa.scenarios.gn_100._ferry.make_feishu",
+                    return_value=fake,
+                ),
+                patch(
+                    "sudi_rpa.scenarios.gn_100._ferry.xlsx_data_area_to_png",
+                    side_effect=lambda p: os.path.splitext(p)[0] + ".png",
+                ),
+            ):
+                result = ferry_feishu(
+                    subject="[GN-100][量收日报][2026-12-20~2026-12-20][FEISHU]",
+                    body="量收日报结果",
+                    files=[path1, path2],
+                    config_path=cfg["config_path"],
+                )
+            self.assertEqual(result["key"], FERRY_KEY)
+            self.assertEqual(result["group_name"], "量收日报群")
+            self.assertEqual(result["files"], [png1, png2])
+            self.assertEqual(result["source_files"], [path1, path2])
+            self.assertEqual(fake.im.texts, ["量收日报结果"])
+            self.assertEqual(fake.im.files, [])
+            self.assertEqual(fake.im.images, [png1, png2])
+            self.assertRegex(FERRY_MAIL_EARLIEST, r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_ferry_feishu_requires_attachments(self):
+        with _temp_dir() as tmp:
+            with patch(
+                "sudi_rpa.scenarios.gn_100._ferry.resolve_feishu_by_key",
+                return_value={
+                    "key": FERRY_KEY,
+                    "group_name": "",
+                    "config_path": os.path.join(tmp, "feishu_config.json"),
+                },
+            ), patch(
+                "sudi_rpa.scenarios.gn_100._ferry.credentials_ok",
+                return_value=True,
+            ):
+                with self.assertRaises(ValueError):
+                    ferry_feishu(body="无附件", files=[])
+
+
 @unittest.skipUnless(_SAMPLE_AVAILABLE, "缺少 GN100 录制导出 Excel 样本")
 class TestSampleDataAndReport(unittest.TestCase):
     def _raw1(self):
@@ -246,6 +369,14 @@ class TestSampleDataAndReport(unittest.TestCase):
             gd_vol, gd_price = display_values(raw1["rows"]["广东"])
             self.assertEqual(ws1.cell(row, 7).value, gd_vol)
             self.assertEqual(ws1.cell(row, 8).value, gd_price)
+            # 2026-12-20 周日：整行 B:Z 淡灰色；12-21 周一：不填充
+            for col in range(2, 27):
+                self.assertEqual(ws1.cell(row, col).fill.fill_type, "solid")
+                self.assertEqual(ws1.cell(row, col).fill.fgColor.rgb, "FFD9D9D9")
+                self.assertIsNone(ws1.cell(row + 1, col).fill.fill_type)
+            # 模板里 4 日的残留填充应被清掉
+            self.assertIsNone(ws1.cell(11, 23).fill.fill_type)
+            self.assertIsNone(ws1.cell(11, 26).fill.fill_type)
 
             ws2 = openpyxl.load_workbook(out2).active
             self.assertEqual(
@@ -255,6 +386,10 @@ class TestSampleDataAndReport(unittest.TestCase):
             self.assertEqual(ws2.cell(row, 3).value, "20日")
             self.assertEqual(ws2.cell(row, 4).value, 4595)
             self.assertEqual(ws2.cell(row, 5).value, 1.75)
+            for col in range(2, 18):
+                self.assertEqual(ws2.cell(row, col).fill.fill_type, "solid")
+                self.assertEqual(ws2.cell(row, col).fill.fgColor.rgb, "FFD9D9D9")
+                self.assertIsNone(ws2.cell(row + 1, col).fill.fill_type)
 
     def test_month_accumulation_and_month_layout(self):
         raw1 = self._raw1()
@@ -287,7 +422,12 @@ class TestSampleDataAndReport(unittest.TestCase):
             self.assertEqual(ws_feb["C6"].value, "2月")
             self.assertEqual(ws_feb["C8"].value, "1日")
             self.assertEqual(ws_feb["D8"].value, "日")  # 2026-02-01 周日
+            self.assertEqual(ws_feb.cell(8, 2).fill.fill_type, "solid")
+            self.assertEqual(ws_feb.cell(8, 2).fill.fgColor.rgb, "FFD9D9D9")
+            # 2026-02-02 周一（原模板 2 日残留填充应清除）
+            self.assertIsNone(ws_feb.cell(9, 2).fill.fill_type)
             self.assertEqual(ws_feb["C36"].value, None)  # 29 日不存在
+            self.assertIsNone(ws_feb.cell(36, 2).fill.fill_type)
             self.assertEqual(ws_feb.cell(22, 3).value, "15日")
 
     def test_missing_province_raises(self):

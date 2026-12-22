@@ -94,6 +94,7 @@
 - 数值口径：
   - 量：业务量取整数部分（截断小数）；
   - 价：`业务收入（万元）/ 业务量（万件）`，四舍五入保留两位小数。
+- 星期着色：按目标月份真实星期判断，星期六、星期日行整行（B 列至最后一列数据列）填充淡灰色 `FFD9D9D9`，其它日期行清空填充；切换月份时必须重算，不能沿用模板里的旧周末填充。
 - 隐藏的汇总/验证行不参与填写，只写对应日期行；openpyxl 重存模板可能丢失模板里的绘图/文本框，但数据、样式、合并单元格、隐藏行保留。
 
 ## 6. 幂等、补数与手工重跑
@@ -115,3 +116,31 @@
 - 流程 handler 与邮件：`_handler.py`
 - 流程编排：`_intranet.py`
 - 单元测试：`tests/test_gn_100.py`
+
+## 8. 外网邮箱 → 飞书摆渡
+
+- 壳应用：`外网邮箱内容发送飞书`，走 `extranet_pipeline.run_mailbox_extranet`。
+- 内网发信主题必须符合摆渡主题格式：
+  `[GN-100][量收日报][<数据日>~<数据日>][FEISHU]`
+  由 `contracts.ferry_subject` 生成，外网管线按主题中的 `GN-100` 路由。
+- 邮件正文使用 `contracts.build_ferry_body` 写入 `[FERRY_META]`（含 `DEMAND_CODE/MODULE/PERIOD`）。
+- 场景导出：
+  - `ferry_feishu(...)`：从外网邮件附件中取结果表，发送到飞书群；
+  - `FERRY_KEY = "GN100量收日报RPA"`：对应 `{配置路径}/feishu_config.json` 顶层键；
+  - `FERRY_MAIL_EARLIEST = "2026-12-21"`：外网扫描邮件的最早日期。
+- `feishu_config.json` 需要存在同键配置（`app_id`、`app_secret`、`chat_id`、`群聊名`），否则该场景不会被启用。
+- 外网收到邮件后：先把结果 Excel 的数据区域转成 PNG，再发送正文文本（若有）并逐个发送 PNG 图片到飞书群。
+- 飞书发图片必须走图片消息接口，不能用文件接口：`FeishuIM.upload_image()`（`/im/v1/images`，`image_type=message`）+ `send_image()`（`msg_type=image`）；用 `send_file()` 会显示成文件卡片而不是聊天内直接查看的图片。
+- 无附件或附件文件不存在会直接报错，不静默跳过。
+
+## 9. 外网结果表数据区域转 PNG（已实现）
+
+- 参考脚本：`TextToPng_NoRemark.py`（WPS COM 复制区域到剪贴板 CF_DIB → Pillow 保存 PNG）。
+- 实现位置：`scenarios/gn_100/_image.py` 的 `xlsx_data_area_to_png()`。
+- 数据区域按结果表标题合并范围动态确定：
+  - 特快表：`C4:V38`
+  - 快包表：`C4:Q38`
+  （不含隐藏的 B 列日期序列、隐藏的 W:Z 列和右侧 AB 列注意事项。）
+- COM 程序 ID 依次尝试：`ket.Application`、`KET.Application`、`Excel.Application`、`et.Application`、`ET.Application`。
+- 转换后 PNG 与结果 xlsx 同目录、同名 `.png`；外网 `ferry_feishu` 发送的是 PNG 图片，原始 xlsx 在返回值 `source_files` 中保留。
+- 依赖：Windows + WPS/Excel COM（`win32com`/`pythoncom`）+ 剪贴板（`win32clipboard`）+ Pillow；缺依赖或剪贴板无图会明确报错，不静默跳过。

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from sudi_rpa import contracts
 from sudi_rpa import logger as slog
 from sudi_rpa.platforms.xinyidai.handler_base import HandlerBase
 from sudi_rpa.platforms.xinyidai.runtime import get_root_dir
@@ -12,9 +13,10 @@ from sudi_rpa.scenarios.gn_100._const import (
     DEFAULT_OFFSET_DAYS,
     DEMAND,
     MAIL_BODY,
-    MAIL_SUBJECT,
+    MAIL_MODULE,
     REPORT_TITLE,
     SCENE_NAME,
+    SUBJECT_PREFIX,
 )
 from sudi_rpa.scenarios.gn_100._disk import (
     find_previous_result,
@@ -140,12 +142,23 @@ class Gn100Handler(HandlerBase):
         return attachments
 
     def _mail_title(self, data_date):
-        return MAIL_SUBJECT.format(data_date=self.data_date)
+        return contracts.ferry_subject(
+            SUBJECT_PREFIX,
+            MAIL_MODULE,
+            self.data_date,
+            self.data_date,
+        )
 
     def _mail_body(self, data_date):
-        return MAIL_BODY.format(
+        content = MAIL_BODY.format(
             data_date=self.data_date,
             file1=result_file_name(DATA_KEYS[0], self.data_date),
             file2=result_file_name(DATA_KEYS[1], self.data_date),
             report_title=REPORT_TITLE,
+        )
+        return contracts.build_ferry_body(
+            content,
+            demand_code=DEMAND,
+            module=MAIL_MODULE,
+            period="%s~%s" % (self.data_date, self.data_date),
         )
