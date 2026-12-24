@@ -47,9 +47,9 @@ BACKFILL_LOOKBACK_DAYS = 10
 # 需求固定登录机构代码：00003500；流程参数「机构代码」可覆盖。
 ORG_CODE = "00003500"
 
-# ---------------- 新一代寄递平台接口（HAR：10.4.188.1_.har） ----------------
+# ---------------- 新一代寄递平台接口（HAR：去掉“其它”新录制） ----------------
 # 监控类报表走 monitor-web；「投递勾挑平衡合拢操作率统计(归属运管部)」页面
-# 即 deliverybalanceoperationrate（HAR 中页面标题为投递勾批平衡操作率统计）。
+# 即 deliverybalanceoperationrate（HAR 中页面标题为投递勾挑平衡操作率统计）。
 REPORT_LIST = "/monitor-web/a/monitor/deliverybalanceoperationrate/list"
 REPORT_RESULT = "/monitor-web/a/monitor/deliverybalanceoperationrate/result"
 REPORT_EXPORT = "/monitor-web/a/monitor/deliverybalanceoperationrate/export"
@@ -70,6 +70,12 @@ QUERY_IS_ALL = "2"
 QUERY_PAGE_NO = "1"
 QUERY_PAGE_SIZE = "100"
 QUERY_PLAN_NAME = "--请选择--,"
+
+# 核心范围：城市核心 / 城市非核心 / 辖县核心 / 辖县非核心（A/B/C/D）。
+# 业务反馈导出条件需去掉「其他」(E)，新录制 HAR 的 result 为重复字段
+# core=A&core=B&core=C&core=D，结果页 exportForm 的 core 为逗号串 A,B,C,D。
+QUERY_CORE_VALUES = ("A", "B", "C", "D")
+QUERY_CORE_EXPORT = ",".join(QUERY_CORE_VALUES)
 
 # ---------------- 两张原始数据表 ----------------
 TABLE_T1 = "t1"

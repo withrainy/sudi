@@ -21,14 +21,18 @@ outcome，不发预警邮件；单表下载异常仍按需求重试三次。
 
 ## 原始数据下载（新一代寄递平台，机构代码 00003500）
 
-报表模块 `monitor-web/a/monitor/deliverybalanceoperationrate`（HAR：
-`网络录制及下载文件/10.4.188.1_.har`；页面标题「投递勾挑平衡合拢操作率统计
+报表模块 `monitor-web/a/monitor/deliverybalanceoperationrate`（更新后的 HAR：
+`网络录制及下载文件/10.4.188.1（去掉“其它”）/10.4.188.1（去掉“其它”）.har`，
+替换了原 `10.4.188.1_.har`；页面标题「投递勾挑平衡合拢操作率统计
 (归属运管部)」）。页面动作：查询 `POST .../result` 后导出
 `POST .../export`（直接返回 .xls）；请求经 `page_request` 在已登录页内同源发起。
 
 查询条件：统计层级 `statisticsLevel=06`（按支局/所/网点）、作业模式
 `businessUnit=B`（寄递）、统计类型 `statisticsType=2`（行政区划）、
-`reportType=1`（日报）、`orgLevel=02`；日期字段按页面 JS 的实际提交值：
+`reportType=1`（日报）、`orgLevel=02`；核心范围按业务最新反馈去掉
+「其他」：查询（result）提交重复字段 `core=A&core=B&core=C&core=D`
+（城市核心/城市非核心/辖县核心/辖县非核心），导出（export）提交
+结果页 `exportForm` 的逗号串 `core=A,B,C,D`。日期字段按页面 JS 的实际提交值：
 `statisticsDateStart/End` 为去掉横线的 `yyyyMMdd`，`tjrqStart/End`、
 `dateStart/End` 为 `yyyy-MM-dd`，月占位字段为查询日期的上个月。
 

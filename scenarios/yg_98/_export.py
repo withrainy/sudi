@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""YG-98 新一代寄递平台报表下载（HAR：10.4.188.1_.har）。
+"""YG-98 新一代寄递平台报表下载（HAR：最新去掉“其它”核心范围录制）。
 
 页面：投递勾挑平衡合拢操作率统计(归属运管部)，走 monitor-web 报表模块
 ``deliverybalanceoperationrate``：
@@ -10,6 +10,8 @@
 请求经 ``platforms.xinyidai.download.page_request`` 在已登录页面内同源发起，
 ``save_file`` 校验后落盘。两张表只有查询日期不同：
 数据表1 查询 t-1 单日，数据表2 查询 t-2 单日。
+核心范围去掉「其他」：查询（result）提交重复字段 core=A/B/C/D，
+导出（export）提交结果页 exportForm 的逗号串 core=A,B,C,D。
 
 单表异常按需求 4.1 重试三次；按业务要求不发送异常预警邮件。
 """
@@ -33,6 +35,8 @@ from sudi_rpa.scenarios.yg_98._const import (
     ORG_CODE,
     QUERY_BUSINESS_UNIT,
     QUERY_CITY_CODE,
+    QUERY_CORE_EXPORT,
+    QUERY_CORE_VALUES,
     QUERY_IS_ALL,
     QUERY_IS_LIST_DRILL_DOWN,
     QUERY_ORG_LEVEL,
@@ -125,7 +129,8 @@ def result_form(
             "statisticsLevel": QUERY_STATISTICS_LEVEL,
             "businessUnit": QUERY_BUSINESS_UNIT,
             "statisticsType": QUERY_STATISTICS_TYPE,
-            "core": "",
+            # 去掉核心范围「其他」(E)：result 接口提交重复字段 core=A/B/C/D
+            "core": list(QUERY_CORE_VALUES),
             "reportType": QUERY_REPORT_TYPE,
         }
     )
@@ -157,7 +162,8 @@ def export_form(
         "planName": QUERY_PLAN_NAME,
         "pageNo": QUERY_PAGE_NO,
         "pageSize": QUERY_PAGE_SIZE,
-        "core": "",
+        # 导出表单 core 是逗号串（结果页 exportForm value="A,B,C,D"）
+        "core": QUERY_CORE_EXPORT,
         "baseProductNo": "",
         "isListDrillDown": QUERY_IS_LIST_DRILL_DOWN,
         "isAll": QUERY_IS_ALL,

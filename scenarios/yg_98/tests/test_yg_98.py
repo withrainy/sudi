@@ -63,7 +63,7 @@ from sudi_rpa.scenarios.yg_98._report import (
     validate_result_workbook,
 )
 
-_DATE = "2026-12-24"  # 运行当日；对应录制数据 12-23（t-1）/12-22（t-2）
+_DATE = "2026-12-24"  # 运行当日；对应最新录制数据 12-23（t-1）/12-22（t-2）
 _SOURCE = os.path.abspath(
     os.path.join(
         os.path.dirname(__file__),
@@ -74,7 +74,9 @@ _SOURCE = os.path.abspath(
         "8481-YG98",
     )
 )
-_DOWNLOAD_DIR = os.path.join(_SOURCE, "网络录制及下载文件")
+_DOWNLOAD_DIR = os.path.join(
+    _SOURCE, "网络录制及下载文件", "10.4.188.1（去掉“其它”）"
+)
 _REF_RAW_DIR = os.path.join(
     _SOURCE, "需求及模板文件", "参考文档", "原始数据"
 )
@@ -226,6 +228,9 @@ class TestForms(unittest.TestCase):
         self.assertEqual(form["reportType"], "1")
         self.assertEqual(form["orgLevel"], "02")
         self.assertEqual(form["isListDrillDown"], "1")
+        # 核心范围去掉「其他」：result 为重复字段 A/B/C/D，不含 E
+        self.assertEqual(form["core"], ["A", "B", "C", "D"])
+        self.assertNotIn("E", form["core"])
 
     def test_result_form_t2_uses_previous_day(self):
         form = result_form(_DATE, TABLE_T2)
@@ -246,6 +251,8 @@ class TestForms(unittest.TestCase):
         self.assertEqual(form["pageNo"], "1")
         self.assertEqual(form["isListDrillDown"], "1")
         self.assertEqual(form["isAll"], "2")
+        self.assertEqual(form["core"], "A,B,C,D")
+        self.assertNotIn("E", form["core"])
         self.assertEqual(form["provinceOrgCode"], "")
         self.assertEqual(form["cityOrgCode"], "")
         self.assertEqual(form["districtOrgCode"], "")
@@ -274,10 +281,16 @@ class TestRecordingSamples(unittest.TestCase):
         )
         t1 = read_t1_table(_REC_FILES[TABLE_T1])
         t2 = read_t2_table(_REC_FILES[TABLE_T2])
-        self.assertEqual(len(t1), 11834)
-        self.assertEqual(len(t2), 11819)
-        self.assertEqual(sum(1 for r in t1 if r.is_unqualified), 51)
-        self.assertEqual(sum(1 for r in t2 if r.is_unqualified), 51)
+        self.assertEqual(len(t1), 11932)
+        self.assertEqual(len(t2), 11910)
+        self.assertEqual(sum(1 for r in t1 if r.is_unqualified), 81)
+        self.assertEqual(sum(1 for r in t2 if r.is_unqualified), 81)
+        # 最新导出条件已去掉核心范围「其他」，原始表只剩 A/B/C/D 四类
+        self.assertEqual(
+            {r.core for r in t1},
+            {"城市核心", "城市非核心", "辖县核心", "辖县非核心"},
+        )
+        self.assertNotIn("其他", {r.core for r in t1})
         self.assertEqual(short_province(t1[0].province), "北京")
 
     def test_compute_result_rows(self):
@@ -285,18 +298,18 @@ class TestRecordingSamples(unittest.TestCase):
         t2 = read_t2_table(_REC_FILES[TABLE_T2])
         rows = compute_result_rows(t1, t2)
         self.assertEqual(len(rows), 31)
-        self.assertEqual(sum(r.production_count for r in rows), 11834)
-        self.assertEqual(sum(r.unqualified_count for r in rows), 51)
+        self.assertEqual(sum(r.production_count for r in rows), 11932)
+        self.assertEqual(sum(r.unqualified_count for r in rows), 81)
         self.assertEqual(
-            sum(r.previous_unqualified_count for r in rows), 51
+            sum(r.previous_unqualified_count for r in rows), 81
         )
         self.assertEqual([r.unqualified_count for r in rows], sorted(
             (r.unqualified_count for r in rows), reverse=True
         ))
         self.assertEqual(rows[0].province, "浙江")
-        self.assertEqual(rows[0].production_count, 1346)
-        self.assertEqual(rows[0].unqualified_count, 10)
-        self.assertEqual(rows[0].previous_unqualified_count, 10)
+        self.assertEqual(rows[0].production_count, 1347)
+        self.assertEqual(rows[0].unqualified_count, 12)
+        self.assertEqual(rows[0].previous_unqualified_count, 12)
         self.assertEqual(rows[0].diff, 0)
         self.assertEqual(len({r.province for r in rows}), 31)
         self.assertEqual({r.province for r in rows}, {
@@ -313,9 +326,9 @@ class TestRecordingSamples(unittest.TestCase):
             )
             self.assertEqual(
                 result.stats["total_current"],
-                51,
+                81,
             )
-            self.assertEqual(result.stats["total_previous"], 51)
+            self.assertEqual(result.stats["total_previous"], 81)
             self.assertEqual(result.stats["total_diff"], 0)
             self.assertIn("【揽投部平衡合拢操作】12月23日", result.part1)
             self.assertIn("环比昨日持平0个。", result.part1)
@@ -325,9 +338,9 @@ class TestRecordingSamples(unittest.TestCase):
                 result.part1 + result.part2 + result.part3 + result.part4,
             )
             self.assertIn(
-                "浙江10个、广东7个、江苏5个、福建5个", result.part2
+                "浙江12个、广东10个、江苏6个、福建6个", result.part2
             )
-            self.assertIn("广东东莞市3个", result.part3)
+            self.assertIn("广东东莞市4个", result.part3)
             self.assertIn("昨日100%落实平衡合拢", result.part4)
             self.assertEqual(
                 validate_result_workbook(result.output_path, _DATE), []
@@ -364,8 +377,8 @@ class TestRecordingSamples(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(ws.cell(4, 1).value, "全国")
-                self.assertEqual(ws.cell(4, 3).value, 11834)
-                self.assertEqual(ws.cell(4, 4).value, 51)
+                self.assertEqual(ws.cell(4, 3).value, 11932)
+                self.assertEqual(ws.cell(4, 4).value, 81)
                 self.assertEqual(ws.cell(4, 5).value, 0)
                 self.assertEqual(ws.cell(4, 6).value, "=D4/C4")
                 self.assertEqual(ws.cell(5, 2).value, "浙江")
@@ -401,7 +414,7 @@ class TestRecordingSamples(unittest.TestCase):
             self.assertTrue(os.path.isfile(output))
             result = build_report_from_folder(day_dir, _DATE)
             self.assertEqual(
-                result.stats["unqualified_total"], 51
+                result.stats["unqualified_total"], 81
             )
             self.assertTrue(os.path.isfile(notice_path(day_dir)) is False)
 
