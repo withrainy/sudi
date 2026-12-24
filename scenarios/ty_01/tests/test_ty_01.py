@@ -15,9 +15,9 @@ from sudi_rpa.platforms.xinyidai.login_errors import (
     classify_login_message,
     classify_login_texts,
 )
-from sudi_rpa.scenarios.ty_01._config import config_for_entry
+from sudi_rpa.scenarios.ty_01._config import AccountCredential, config_for_entry
 from sudi_rpa.scenarios.ty_01._const import DEMAND, STEP_CODES
-from sudi_rpa.scenarios.ty_01._intranet import _run_batch, plan_work_items
+from sudi_rpa.scenarios.ty_01._intranet import _make_row, _run_batch, plan_work_items
 from sudi_rpa.scenarios.ty_01._report import abnormal_reason, build_report_html
 
 
@@ -58,6 +58,7 @@ class Ty01ConfigTest(unittest.TestCase):
                     "用户编号": "u2",
                     "用户密码": "p2",
                     "机构代码": "00003500",
+                    "备注": "测试备注",
                 },
             ],
             "目标邮箱": ["a@example.com", "b@example.com"],
@@ -72,11 +73,23 @@ class Ty01ConfigTest(unittest.TestCase):
         self.assertEqual(config.accounts[0].user_id, "u1")
         self.assertEqual(config.accounts[0].org_code, "")
         self.assertEqual(config.accounts[1].org_code, "00003500")
+        self.assertEqual(config.accounts[0].remark, "")
+        self.assertEqual(config.accounts[1].remark, "测试备注")
         self.assertEqual(config.target_emails, ("a@example.com", "b@example.com"))
         self.assertEqual(config.work_dir, os.path.join(r"D:\RPA", DEMAND))
         self.assertEqual(STEP_CODES[DEMAND], "intranet")
         # 密码不出现在对象 repr 中
         self.assertNotIn("p1", repr(config.accounts[0]))
+
+    def test_remark_carried_to_result_row(self):
+        account = AccountCredential(
+            user_id="u1",
+            password="p1",
+            org_code="00003500",
+            remark="运维组",
+        )
+        row = _make_row(1, account, {"status": "success"})
+        self.assertEqual(row["remark"], "运维组")
 
     def test_missing_password_raises(self):
         params = self._params()
@@ -152,6 +165,34 @@ class Ty01ReportTest(unittest.TestCase):
             "账号已锁定",
             abnormal_reason("account_locked", "", "密码错误次数过多，账号已锁定"),
         )
+
+    def test_remark_column_only_when_present(self):
+        rows = [
+            {
+                "user_id": "u1",
+                "org_code": "",
+                "remark": "张三<备注>",
+                "status": "invalid_credentials",
+                "message": "用户名或密码错误",
+                "raw_message": "",
+                "checked_at": "2026-12-16 10:00:00",
+            }
+        ]
+        html = build_report_html(rows, generated_at="2026-12-16 10:01:00")
+        self.assertIn("<th>备注</th>", html)
+        self.assertIn("张三&lt;备注&gt;", html)
+
+        html_without = build_report_html(
+            [
+                {
+                    "user_id": "u1",
+                    "status": "invalid_credentials",
+                    "message": "用户名或密码错误",
+                }
+            ],
+            generated_at="2026-12-16 10:01:00",
+        )
+        self.assertNotIn("<th>备注</th>", html_without)
 
 
 class MailHtmlBodyTest(unittest.TestCase):

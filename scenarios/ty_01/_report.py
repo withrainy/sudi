@@ -34,6 +34,9 @@ def build_report_html(
     total = len(all_rows)
     ok_count = total - len(abnormal)
     abnormal_count = len(abnormal)
+    show_remark = any(
+        str(row.get("remark") or "").strip() for row in all_rows
+    )
     stamp = generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     title = "%s（%s）" % (SCENE_NAME, DEMAND)
 
@@ -46,36 +49,42 @@ def build_report_html(
         )
         user_id = str(row.get("user_id") or "") or "-"
         org_code = str(row.get("org_code") or "") or "-"
+        remark = str(row.get("remark") or "") or "-"
         checked_at = str(row.get("checked_at") or "") or "-"
+        remark_cell = "<td>{}</td>".format(escape(remark)) if show_remark else ""
         rows_html.append(
             "<tr>"
             "<td style=\"text-align:center;\">{index}</td>"
             "<td>{user_id}</td>"
             "<td>{org_code}</td>"
+            "{remark_cell}"
             "<td>{reason}</td>"
             "<td>{checked_at}</td>"
             "</tr>".format(
                 index=index,
                 user_id=escape(user_id),
                 org_code=escape(org_code),
+                remark_cell=remark_cell,
                 reason=escape(reason),
                 checked_at=escape(checked_at),
             )
         )
 
     if rows_html:
+        remark_header = "<th>备注</th>" if show_remark else ""
         detail = (
             "<table>"
             "<thead><tr>"
             "<th style=\"width:56px;\">序号</th>"
             "<th style=\"width:180px;\">用户编号</th>"
             "<th style=\"width:110px;\">机构代码</th>"
+            "%s"
             "<th>异常原因</th>"
             "<th style=\"width:170px;\">检测时间</th>"
             "</tr></thead>"
             "<tbody>%s</tbody>"
             "</table>"
-        ) % "".join(rows_html)
+        ) % (remark_header, "".join(rows_html))
     else:
         detail = "<p style=\"color:#2e7d32;\">本次未发现异常账号。</p>"
 

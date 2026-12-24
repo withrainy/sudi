@@ -27,6 +27,7 @@ class AccountCredential:
     user_id: str
     password: str = field(repr=False)
     org_code: str = ""
+    remark: str = ""
 
 
 @dataclass
@@ -92,6 +93,9 @@ def _parse_accounts(params: Mapping[str, Any]) -> tuple[AccountCredential, ...]:
                 "password",
                 "机构代码",
                 "org_code",
+                "备注",
+                "remark",
+                "note",
             )
             if params.get(key) not in (None, "")
         }
@@ -102,6 +106,7 @@ def _parse_accounts(params: Mapping[str, Any]) -> tuple[AccountCredential, ...]:
         user_id = _pick(row, "用户编号", "user_id")
         password = _pick(row, "用户密码", "password")
         org_code = _pick(row, "机构代码", "org_code")
+        remark = _pick(row, "备注", "remark", "note")
         if not user_id:
             raise ValueError("登录信息第 %d 条缺少用户编号" % index)
         if not password:
@@ -111,6 +116,7 @@ def _parse_accounts(params: Mapping[str, Any]) -> tuple[AccountCredential, ...]:
                 user_id=user_id,
                 password=password,
                 org_code=org_code,
+                remark=remark,
             )
         )
     if not accounts:

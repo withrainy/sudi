@@ -87,6 +87,7 @@ def _make_row(
         "index": index,
         "user_id": account.user_id,
         "org_code": account.org_code,
+        "remark": account.remark,
         "status": str(probe.get("status") or "probe_error"),
         "message": str(probe.get("message") or ""),
         "raw_message": str(probe.get("raw_message") or ""),
