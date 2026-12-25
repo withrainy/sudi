@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 import pkgutil
 import re
+import traceback
 from typing import Any, Callable, Mapping, MutableMapping
 
 from sudi_rpa.errors import LoginError
@@ -30,22 +31,36 @@ from sudi_rpa.result import begin_run, finish_run, make_biz_key
 _ScenarioMod = Any
 _SCENARIOS: dict[str, _ScenarioMod] = {}
 _STEP_INDEX: dict[str, tuple[str, str]] = {}
+# 已成功 import 的模块名；有模块加载失败时不完全短路，下一次调用可重试失败项
+# （例如新增场景包后同一个设计器进程不重启也能重新注册）。
+_REGISTERED_NAMES: set[str] = set()
+_REGISTRY_COMPLETE = False
 
 
 def _ensure_registered() -> None:
     """自动加载 ``sudi_rpa.scenarios`` 下带 DEMAND+STEP_CODES 的包/模块（跳过 _ 私有名）。"""
-    if _SCENARIOS:
+    global _REGISTRY_COMPLETE
+    if _REGISTRY_COMPLETE:
         return
     import sudi_rpa.scenarios as pkg
 
+    had_failure = False
     for info in pkgutil.iter_modules(pkg.__path__):
-        if info.name.startswith("_"):
+        if info.name.startswith("_") or info.name in _REGISTERED_NAMES:
             continue
         try:
             mod = importlib.import_module("sudi_rpa.scenarios.%s" % info.name)
-        except Exception:
-            slog.error("加载场景失败: %s", info.name)
+        except Exception as exc:  # noqa: BLE001 — 单个场景失败不影响其它场景
+            had_failure = True
+            slog.error(
+                "加载场景失败: %s: %s: %s\n%s",
+                info.name,
+                type(exc).__name__,
+                exc,
+                traceback.format_exc(),
+            )
             continue
+        _REGISTERED_NAMES.add(info.name)
         demand = getattr(mod, "DEMAND", None)
         codes = getattr(mod, "STEP_CODES", None) or {}
         if not demand or not codes:
@@ -60,6 +75,7 @@ def _ensure_registered() -> None:
             demand,
             len(codes),
         )
+    _REGISTRY_COMPLETE = not had_failure
 
 
 def list_step_codes() -> list[str]:
