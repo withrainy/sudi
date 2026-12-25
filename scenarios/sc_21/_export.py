@@ -92,6 +92,7 @@ from sudi_rpa.scenarios.sc_21._const import (
 from sudi_rpa.scenarios.sc_21._disk import (
     TableSpec,
     build_table_specs,
+    build_weekly_monthly_table_specs,
     build_weekly_table_specs,
     existing_valid_table,
     is_valid_table_file,
@@ -102,6 +103,8 @@ from sudi_rpa.scenarios.sc_21._disk import (
     resolved_table_paths,
     sniff_table_bytes,
     weekly_missing_tables,
+    weekly_monthly_missing_tables,
+    weekly_monthly_resolved_table_paths,
     weekly_resolved_table_paths,
 )
 
@@ -1212,59 +1215,6 @@ def export_tables(
         slog.info("SC-21 全部月报已齐，跳过下载：%s", folder)
         return resolved_table_paths(folder, data_date)
 
-
-def export_weekly_tables(
-    data_date: str,
-    folder: str,
-    *,
-    user_info: dict[str, Any] | None = None,
-) -> list[str]:
-    """导出指定统计日期的 8 张周报。"""
-    os.makedirs(folder, exist_ok=True)
-    missing = weekly_missing_tables(folder, data_date)
-    if not missing:
-        slog.info("SC-21 周报 8 张表已齐，跳过下载：%s", folder)
-        return weekly_resolved_table_paths(folder, data_date)
-
-    info = user_info if isinstance(user_info, dict) else read_user_info()
-    if not user_info_complete(info):
-        raise RuntimeError("CRM 未登录或 USER_INFO 不完整，无法导出：%s" % (info,))
-
-    total = len(build_weekly_table_specs(data_date))
-    slog.info(
-        "SC-21 周报开始导出 data_date=%s 待导出=%d/%d",
-        data_date,
-        len(missing),
-        total,
-    )
-
-    errors: list[str] = []
-    for spec in missing:
-        if existing_valid_table(folder, spec):
-            continue
-        try:
-            _export_one_finereport(spec, info, folder)
-        except Exception as exc:  # noqa: BLE001
-            slog.error(
-                "SC-21 周报导出失败 [%d] %s：%s", spec.index, spec.filename, exc
-            )
-            errors.append("%s: %s" % (spec.filename, exc))
-
-    still_missing = weekly_missing_tables(folder, data_date)
-    if still_missing:
-        names = "、".join(item.filename for item in still_missing)
-        detail = "；".join(errors[:5])
-        raise RuntimeError(
-            "SC-21 周报仍有 %d/%d 张表未导出成功：%s%s"
-            % (
-                len(still_missing),
-                total,
-                names,
-                ("（%s）" % detail) if detail else "",
-            )
-        )
-    return weekly_resolved_table_paths(folder, data_date)
-
     info = user_info if isinstance(user_info, dict) else read_user_info()
     if not user_info_complete(info):
         raise RuntimeError("CRM 未登录或 USER_INFO 不完整，无法导出：%s" % (info,))
@@ -1306,26 +1256,30 @@ def export_weekly_tables(
     return resolved_table_paths(folder, data_date)
 
 
-def export_weekly_tables(
+def _export_finereport_batch(
     data_date: str,
     folder: str,
     *,
+    label: str,
+    specs: tuple[TableSpec, ...],
+    missing_fn,
+    resolved_fn,
     user_info: dict[str, Any] | None = None,
 ) -> list[str]:
-    """导出指定统计日期的 8 张周报。"""
     os.makedirs(folder, exist_ok=True)
-    missing = weekly_missing_tables(folder, data_date)
+    missing = missing_fn(folder, data_date)
     if not missing:
-        slog.info("SC-21 周报 8 张表已齐，跳过下载：%s", folder)
-        return weekly_resolved_table_paths(folder, data_date)
+        slog.info("%s %d 张表已齐，跳过下载：%s", label, len(specs), folder)
+        return resolved_fn(folder, data_date)
 
     info = user_info if isinstance(user_info, dict) else read_user_info()
     if not user_info_complete(info):
         raise RuntimeError("CRM 未登录或 USER_INFO 不完整，无法导出：%s" % (info,))
 
-    total = len(build_weekly_table_specs(data_date))
+    total = len(specs)
     slog.info(
-        "SC-21 周报开始导出 data_date=%s 待导出=%d/%d",
+        "%s开始导出 data_date=%s 待导出=%d/%d",
+        label,
         data_date,
         len(missing),
         total,
@@ -1339,21 +1293,58 @@ def export_weekly_tables(
             _export_one_finereport(spec, info, folder)
         except Exception as exc:  # noqa: BLE001
             slog.error(
-                "SC-21 周报导出失败 [%d] %s：%s", spec.index, spec.filename, exc
+                "%s导出失败 [%d] %s：%s", label, spec.index, spec.filename, exc
             )
             errors.append("%s: %s" % (spec.filename, exc))
 
-    still_missing = weekly_missing_tables(folder, data_date)
+    still_missing = missing_fn(folder, data_date)
     if still_missing:
         names = "、".join(item.filename for item in still_missing)
         detail = "；".join(errors[:5])
         raise RuntimeError(
-            "SC-21 周报仍有 %d/%d 张表未导出成功：%s%s"
+            "%s仍有 %d/%d 张表未导出成功：%s%s"
             % (
+                label,
                 len(still_missing),
                 total,
                 names,
                 ("（%s）" % detail) if detail else "",
             )
         )
-    return weekly_resolved_table_paths(folder, data_date)
+    return resolved_fn(folder, data_date)
+
+
+def export_weekly_tables(
+    data_date: str,
+    folder: str,
+    *,
+    user_info: dict[str, Any] | None = None,
+) -> list[str]:
+    """导出指定统计日期的 8 张周报（SC-21-周报）。"""
+    return _export_finereport_batch(
+        data_date,
+        folder,
+        label="SC-21 周报",
+        specs=build_weekly_table_specs(data_date),
+        missing_fn=weekly_missing_tables,
+        resolved_fn=weekly_resolved_table_paths,
+        user_info=user_info,
+    )
+
+
+def export_weekly_monthly_tables(
+    data_date: str,
+    folder: str,
+    *,
+    user_info: dict[str, Any] | None = None,
+) -> list[str]:
+    """导出指定报告月的 8 张周报月度表（SC-21-周报-月度）。"""
+    return _export_finereport_batch(
+        data_date,
+        folder,
+        label="SC-21 周报月度",
+        specs=build_weekly_monthly_table_specs(data_date),
+        missing_fn=weekly_monthly_missing_tables,
+        resolved_fn=weekly_monthly_resolved_table_paths,
+        user_info=user_info,
+    )

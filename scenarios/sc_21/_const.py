@@ -2,7 +2,7 @@
 """SC-21 市场部两法通报取数（登记册 21-SC）常量定义。
 
 包含两个入口：
-1. 月报（``intranet``，步骤码 ``SC-21`` / ``SC-21-月报``，22 张表；1 月 13 张）：
+1. 月报（``intranet``，步骤码 ``SC-21-月报``，22 张表；1 月 13 张）：
   - 客户收入分析（月）       3 态（全部/存量/新增）× 2 轮 = 6
   - 流失客户分析（月）       6 态 × 2 轮                  = 12
   - 重点关注客户情况月表-业财                             = 1
@@ -11,29 +11,34 @@
   - 预警简报（CRM Vue/API）                               = 1
 
 2. 周报（``weekly``，步骤码 ``SC-21-周报``，8 张表，默认统计日=上一周的周日）：
-  - 多活动报表（省份 + 全国明细）                         = 2
-  - 寄递营销目标完成进度监控表                            = 1
-  - 各省营销人员队伍建设及业绩完成情况表（汇总 + 明细）   = 2
-  - 存量提升成效监控报表                                  = 1
-  - 竞品策反成效监控报表                                  = 1
-  - 客户收入分析（日）                                    = 1
+  - 多活动报表（省份 + 全国明细）                         = 2（统计日=上周日）
+  - 寄递营销目标完成进度监控表                            = 1（统计日=上周日）
+  - 各省营销人员队伍建设及业绩完成情况表（汇总 + 明细）   = 2（统计日=上周日）
+  - 存量提升成效监控报表                                  = 1（统计日=上周日）
+  - 竞品策反成效监控报表                                  = 1（统计日=上周日）
+  - 客户收入分析（日）                                    = 1（区间=上周一～上周日）
+
+3. 周报月度运行（``weekly_monthly``，步骤码 ``SC-21-周报-月度``，同 8 张表，默认上月）：
+  - 前 7 张单日快照表                                     = 7（统计日=上月月末）
+  - 客户收入分析（日）                                    = 1（区间=上月1号～上月月末）
 
 需求 4.1 整体运行异常预警邮件按业务要求忽略，仅返回失败 outcome。
 """
 from __future__ import annotations
 
 DEMAND = "SC-21"
-ENTRY_NAMES = ("intranet", "weekly")
+ENTRY_NAMES = ("intranet", "weekly", "weekly_monthly")
 
 STEP_CODES: dict[str, str] = {
-    "SC-21": "intranet",
     "SC-21-月报": "intranet",
     "SC-21-周报": "weekly",
+    "SC-21-周报-月度": "weekly_monthly",
 }
 
-NEEDS_BROWSER_ENTRIES = frozenset({"intranet", "weekly"})
+NEEDS_BROWSER_ENTRIES = frozenset({"intranet", "weekly", "weekly_monthly"})
 SCENE_NAME = "两法通报取数（每月）"
 WEEKLY_SCENE_NAME = "两法通报取数（每周）"
+WEEKLY_MONTHLY_SCENE_NAME = "两法通报取数（周报月度）"
 
 # 月报：仅本期报告月（默认上一自然月）
 BACKFILL_LOOKBACK_DAYS = 10
@@ -205,7 +210,19 @@ WEEKLY_ARCHIVE_FILE_TEMPLATE = "市场营销部每周RPA取数-{yyyymmdd}.zip"
 WEEKLY_MAIL_SUBJECT = "市场营销部每周RPA取数-{yyyymmdd}"
 WEEKLY_MAIL_BODY = (
     "两法通报取数（每周）已执行完成。\n\n"
-    "统计日期：{stat_date}\n"
+    "统计日期：{stat_date}（客户收入分析区间：{income_start}～{income_end}）\n"
+    "实际打包：{packed_count} 个表（应有 {expected_count} 个）\n"
+    "压缩包：{zip_name}\n\n"
+    "包含文件：\n"
+    "{file_lines}"
+)
+
+WEEKLY_MONTHLY_ARCHIVE_FILE_TEMPLATE = "市场营销部每周RPA取数-月度-{yyyymm}.zip"
+WEEKLY_MONTHLY_MAIL_SUBJECT = "市场营销部每周RPA取数-月度-{yyyymm}"
+WEEKLY_MONTHLY_MAIL_BODY = (
+    "两法通报取数（周报月度）已执行完成。\n\n"
+    "报告月：{period}\n"
+    "统计日期：{stat_date}（客户收入分析区间：{income_start}～{income_end}）\n"
     "实际打包：{packed_count} 个表（应有 {expected_count} 个）\n"
     "压缩包：{zip_name}\n\n"
     "包含文件：\n"
@@ -224,6 +241,7 @@ RETRY_PAUSE_SEC = 2.0
 SIDE_BY_NUM: dict[int, str] = {
     1: "intranet",
     2: "weekly",
+    3: "weekly_monthly",
 }
 
 BIZ_BY_SIDE_NUM: dict[int, dict[int, str]] = {}
