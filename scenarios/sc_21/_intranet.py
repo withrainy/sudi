@@ -19,24 +19,39 @@ from sudi_rpa.scenarios.sc_21._config import IntranetConfig, config_for_entry
 from sudi_rpa.scenarios.sc_21._const import DEMAND
 from sudi_rpa.scenarios.sc_21._disk import (
     clear_scene_outputs,
+    clear_weekly_outputs,
     is_ready,
+    is_weekly_ready,
     plan_data_dates,
+    plan_weekly_data_dates,
     report_month_bounds,
     scene_day_dir,
     tables_complete,
+    weekly_day_dir,
+    weekly_tables_complete,
 )
-from sudi_rpa.scenarios.sc_21._handler import Sc21Handler
+from sudi_rpa.scenarios.sc_21._handler import Sc21Handler, Sc21WeeklyHandler
 
 
 def plan_work_items(entry: str, params) -> list[dict[str, str]]:
-    """供 ``runner.plan_step``：待跑报告月列表（空=已齐）。"""
+    """供 ``runner.plan_step``：待跑报告月/周统计日列表（空=已齐）。"""
     entry = (entry or "").strip().lower()
-    if entry != "intranet":
+    if entry not in ("intranet", "weekly"):
         return []
     config = config_for_entry(
         entry, params if isinstance(params, dict) else {}
     )
     items: list[dict[str, str]] = []
+    if entry == "weekly":
+        for data_date in plan_weekly_data_dates(config):
+            items.append(
+                {
+                    "start_date": data_date,
+                    "end_date": data_date,
+                    "data_date": data_date,
+                }
+            )
+        return items
     for data_date in plan_data_dates(config):
         start, end = report_month_bounds(data_date)
         items.append(
@@ -50,13 +65,29 @@ def plan_work_items(entry: str, params) -> list[dict[str, str]]:
 
 
 def plan_need_browser(entry: str, params) -> bool:
-    """有待跑报告月且仍需平台导出时才开浏览器（仅补打包/发信时不开）。"""
+    """有待跑期次且仍需平台导出时才开浏览器（仅补打包/发信时不开）。"""
     entry = (entry or "").strip().lower()
-    if entry != "intranet":
+    if entry not in ("intranet", "weekly"):
         return False
     config = config_for_entry(
         entry, params if isinstance(params, dict) else {}
     )
+    if entry == "weekly":
+        dates = plan_weekly_data_dates(config)
+        if not dates:
+            slog.info("SC-21 周报预判无需浏览器：当期已齐")
+            return False
+        if config.data_dates:
+            slog.info("SC-21 周报预判需浏览器：手工指定日期需重做 %s", dates)
+            return True
+        for data_date in dates:
+            folder = weekly_day_dir(config.work_dir, data_date)
+            if not weekly_tables_complete(folder, data_date):
+                slog.info("SC-21 周报预判需浏览器：待导出 %s", dates)
+                return True
+        slog.info("SC-21 周报预判无需浏览器：8 张表已齐，仅本地打包/发信 %s", dates)
+        return False
+
     dates = plan_data_dates(config)
     if not dates:
         slog.info("SC-21 预判无需浏览器：当期报告月已齐")
@@ -236,3 +267,120 @@ def run_intranet(config: IntranetConfig) -> list[dict[str, Any]]:
         return outcomes
 
     return run_guard(DEMAND, "intranet", _body)
+
+
+def _run_one_week(
+    config: IntranetConfig,
+    data_date: str,
+    *,
+    logged_in: list[bool],
+) -> dict[str, Any]:
+    folder = weekly_day_dir(config.work_dir, data_date)
+    force = bool(config.data_dates)
+    if force:
+        clear_weekly_outputs(folder, data_date)
+    elif is_weekly_ready(config.work_dir, data_date):
+        return {
+            "ok": True,
+            "code": "success",
+            "message": f"周报统计日 {data_date} 已就绪，跳过",
+            "start_date": data_date,
+            "end_date": data_date,
+            "data_date": data_date,
+            "work_dir": folder,
+        }
+    set_root_dir(config.root_dir)
+    handler = Sc21WeeklyHandler(
+        data_date=data_date,
+        recipients=list(config.target_emails),
+        work_dir=config.work_dir,
+    )
+    handler.mail_config = dict(config.mail or {})
+    try:
+        if not handler.is_download_complete(data_date):
+            if not logged_in[0]:
+                ensure_logged_in(config)
+                logged_in[0] = True
+            status = handler.download(data_date)
+            slog.info("SC-21 周报下载 data_date=%s status=%s", data_date, status)
+            handler.mark_download_complete(data_date)
+        else:
+            slog.info("SC-21 周报 8 张表已齐，跳过下载 data_date=%s", data_date)
+        handler.process(data_date)
+        mail_status = "skipped"
+        if config.send_mail:
+            mail_status = handler.send_mail(data_date)
+            if mail_status == "failed":
+                return {
+                    "ok": False,
+                    "code": "mail_error",
+                    "message": (
+                        "SC-21 周报发信失败 data_date=%s"
+                        "（周报与压缩包已保留，下次将补发）" % data_date
+                    ),
+                    "start_date": data_date,
+                    "end_date": data_date,
+                    "data_date": data_date,
+                    "work_dir": folder,
+                    "ferry_status": mail_status,
+                }
+        handler.mark_ready(data_date)
+        return {
+            "ok": True,
+            "code": "success",
+            "message": f"SC-21 周报完成 统计日={data_date} mail={mail_status}",
+            "start_date": data_date,
+            "end_date": data_date,
+            "data_date": data_date,
+            "work_dir": folder,
+            "ferry_status": mail_status,
+        }
+    except LoginError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        slog.error("SC-21 周报失败 data_date=%s: %s", data_date, exc)
+        return {
+            "ok": False,
+            "code": "platform_error",
+            "message": f"SC-21 周报失败 data_date={data_date}: {exc}",
+            "start_date": data_date,
+            "end_date": data_date,
+            "data_date": data_date,
+            "work_dir": folder,
+            "error_type": type(exc).__name__,
+            "errors_json": json_column([str(exc)]),
+        }
+
+
+def run_weekly(config: IntranetConfig) -> list[dict[str, Any]]:
+    def _body() -> list[dict[str, Any]]:
+        dates = plan_weekly_data_dates(config)
+        if not dates:
+            slog.info("SC-21 周报当期已齐，无需执行")
+            return []
+        slog.info("SC-21 周报将执行 %d 个统计日: %s", len(dates), dates)
+        logged_in = [False]
+        outcomes: list[dict[str, Any]] = []
+        for data_date in dates:
+            try:
+                outcomes.append(
+                    _run_one_week(config, data_date, logged_in=logged_in)
+                )
+            except LoginError as exc:
+                slog.error("SC-21 周报登录失败，中止后续统计日: %s", exc)
+                outcomes.append(
+                    {
+                        "ok": False,
+                        "code": exc.code,
+                        "message": str(exc),
+                        "error_type": "LoginError",
+                        "login_status": exc.status,
+                        "start_date": data_date,
+                        "end_date": data_date,
+                        "work_dir": weekly_day_dir(config.work_dir, data_date),
+                    }
+                )
+                break
+        return outcomes
+
+    return run_guard(DEMAND, "weekly", _body)

@@ -54,8 +54,10 @@ def _parse_data_dates(params: Mapping[str, Any]) -> tuple[str, ...]:
 
 def config_for_entry(entry: str, params: Mapping[str, Any]) -> IntranetConfig:
     entry = (entry or "").strip().lower()
-    if entry != "intranet":
-        raise ValueError("SC-21 仅支持入口 intranet，收到 %r" % entry)
+    if entry not in ("intranet", "weekly"):
+        raise ValueError(
+            "SC-21 仅支持入口 intranet / weekly，收到 %r" % entry
+        )
     base = str(params.get("基础文件夹路径") or "").strip()
     wd = work_dir(base, DEMAND)
     root = (base or "").strip() or wd

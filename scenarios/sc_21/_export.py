@@ -46,6 +46,39 @@ from sudi_rpa.scenarios.sc_21._const import (
     TOP_2,
     TOTAL_LEVEL_PROVINCE,
     TOTAL_TYPE_ZONE,
+    W_ACT_BELONG_PLATE,
+    W_ACT_BUSI_1,
+    W_ACT_CREATE_LVL_ALL,
+    W_ACT_LEVEL_60,
+    W_ACT_STATUS_RUNNING,
+    W_ACT_UNIT_AMT,
+    W_ACT_UNIT_NUM,
+    W_INCOME_D_CY,
+    W_INCOME_D_LY,
+    W_INCOME_D_STATIS_TIME,
+    W_INCOME_D_STOCK_ALL,
+    W_MONITOR_CREATE_LEVEL,
+    W_MONITOR_SHOW_LEVEL,
+    W_MONITOR_TOTAL_LEVEL_PROV,
+    W_MONITOR_UNIT_AMT,
+    W_MONITOR_UNIT_NUM,
+    W_TARGET_AAA,
+    W_TARGET_DECIMAL_1,
+    W_TARGET_DECIMAL_2,
+    W_TARGET_PROV_ALL,
+    W_TARGET_TYPE_ISSUED,
+    W_TARGET_UNIT_AMT,
+    W_TARGET_UNIT_CUST,
+    W_TEAM_AMT_TYPE,
+    W_TEAM_BUSI_CODE,
+    W_TEAM_CUST_STATUS,
+    W_TEAM_CUST_TYPE,
+    W_TEAM_DTL_SHOW_1,
+    W_TEAM_DTL_TOP_1,
+    W_TEAM_MARKETER_TYPE,
+    W_TEAM_NATURE,
+    W_TEAM_SALE_EMP_SIGN,
+    W_TEAM_TOTAL_LEVEL_PROV,
     WARNING_API_PATH,
     WARNING_API_TIMEOUT_SEC,
     WARNING_BUSINESS_LINE_DEFAULT,
@@ -59,6 +92,7 @@ from sudi_rpa.scenarios.sc_21._const import (
 from sudi_rpa.scenarios.sc_21._disk import (
     TableSpec,
     build_table_specs,
+    build_weekly_table_specs,
     existing_valid_table,
     is_valid_table_file,
     missing_tables,
@@ -67,6 +101,8 @@ from sudi_rpa.scenarios.sc_21._disk import (
     resolve_target_path,
     resolved_table_paths,
     sniff_table_bytes,
+    weekly_missing_tables,
+    weekly_resolved_table_paths,
 )
 
 
@@ -286,6 +322,106 @@ def build_report_params(
                 "TIME_1": month_last_day(spec.start_month),
             }
         )
+    elif spec.kind in ("w_act_prov", "w_act_nat"):
+        u = _user_param_values(user_info)
+        params.update(
+            {
+                "BUSI_1": W_ACT_BUSI_1,
+                "LEVEL": "2" if spec.kind == "w_act_prov" else "1",
+                "LEVEL_1": "1",
+                "ACTIVE_CREATE_LVL": W_ACT_CREATE_LVL_ALL,
+                "ACTIVE_LEVEL_1": W_ACT_LEVEL_60,
+                "ACTIVITY_STATUS_1": W_ACT_STATUS_RUNNING,
+                "BELONG_PLATE_1": W_ACT_BELONG_PLATE,
+                "UNIT_AMT_1": W_ACT_UNIT_AMT,
+                "UNIT_NUM_1": W_ACT_UNIT_NUM,
+                "AAA": "1",
+                "BBB": "0",
+                "CCC": "0",
+                "DDD": "0",
+                "QUANXIAN": "||||||||%s||%s" % (u["ORGID"], u["OPERATORCODE"]),
+                "START_DATE": spec.start_month,
+                "STATIS_DATE_1": spec.end_month,
+                "STATIS_DATE_2": spec.end_month,
+            }
+        )
+    elif spec.kind == "w_target":
+        params.update(
+            {
+                "LEVEL": "2",
+                "TOTAL_LEVEL_1": TOTAL_LEVEL_PROVINCE,
+                "STATISTICAL_UNIT_1": W_TARGET_UNIT_AMT,
+                "STATISTICAL_UNIT_2": W_TARGET_UNIT_CUST,
+                "DECIMAL_1": W_TARGET_DECIMAL_1,
+                "DECIMAL_2": W_TARGET_DECIMAL_2,
+                "TARGET_TYPE_1": W_TARGET_TYPE_ISSUED,
+                "TOP_1": TOP_1,
+                "PROV_ID_2": W_TARGET_PROV_ALL,
+                "AAA": W_TARGET_AAA,
+                "ZYD": "1",
+                "ZZY": "1",
+                "STAT_DATE_1": spec.end_month,
+            }
+        )
+    elif spec.kind in ("w_team_sum", "w_team_dtl"):
+        u = _user_param_values(user_info)
+        params.update(
+            {
+                "TOTAL_LEVEL_1": W_TEAM_TOTAL_LEVEL_PROV,
+                "CUST_STATUS_1": W_TEAM_CUST_STATUS,
+                "CUST_TYPE_1": W_TEAM_CUST_TYPE,
+                "AMT_TYPE_1": W_TEAM_AMT_TYPE,
+                "NATURE_1": W_TEAM_NATURE,
+                "SALE_EMP_SIGN_1": W_TEAM_SALE_EMP_SIGN,
+                "BUSI_CODE_1": W_TEAM_BUSI_CODE,
+                "MARKETER_TYPE_1": W_TEAM_MARKETER_TYPE,
+                "QUANXIAN": "||||||||%s||%s" % (u["ORGID"], u["OPERATORCODE"]),
+                "STATIS_DATE_1": spec.end_month,
+            }
+        )
+        if spec.kind == "w_team_dtl":
+            params["SHOW_1"] = W_TEAM_DTL_SHOW_1
+            params["TOP_1"] = W_TEAM_DTL_TOP_1
+    elif spec.kind in ("w_stock", "w_compete"):
+        params.update(
+            {
+                "LEVEL": LEVEL_FIXED,
+                "TOTAL_LEVEL_1": W_MONITOR_TOTAL_LEVEL_PROV,
+                "SHOW_LEVEL_1": W_MONITOR_SHOW_LEVEL,
+                "CREATE_LEVEL_1": W_MONITOR_CREATE_LEVEL,
+                "UNIT_AMT_1": W_MONITOR_UNIT_AMT,
+                "UNIT_NUM_1": W_MONITOR_UNIT_NUM,
+                "STATIS_MONTH_1": spec.end_month,
+            }
+        )
+    elif spec.kind == "w_income_d":
+        params.update(
+            {
+                "LEVEL": LEVEL_FIXED,
+                "TOTAL_LEVEL_1": TOTAL_LEVEL_PROVINCE,
+                "TOTAL_TYPE_1": TOTAL_TYPE_ZONE,
+                "IS_STATIS_TYPE_1": C002_IS_STATIS_TYPE_LEGAL,
+                "SHOW_TYPE_1": C002_SHOW_TYPE_BY_SPEC,
+                "STOCK_INCREASE_1": W_INCOME_D_STOCK_ALL,
+                "IS_STATIS_TIME": W_INCOME_D_STATIS_TIME,
+                "IS_SHOW_1": C002_IS_SHOW,
+                "CY": W_INCOME_D_CY,
+                "LY": W_INCOME_D_LY,
+                "WITH_THEN_LOWER_1": WITH_THEN_LOWER_YES,
+                "STATISTICAL_UNIT_1": STATISTICAL_UNIT_1,
+                "STATISTICAL_UNIT_2": STATISTICAL_UNIT_2,
+                "PROV_ID_1": PROV_ID_HQ,
+                "PROV_ID_11": PROV_ID_HQ,
+                "TOP_1": TOP_1,
+                "TOP_2": TOP_2,
+                "TEXTEDI_C": C002_TEXTEDI_C,
+                "STATIS_DATE_START_1": spec.start_month,
+                "STATIS_DATE_END_1": spec.end_month,
+                "CONT_DATE_START_1": spec.compare_start,
+                "CONT_DATE_END_1": spec.compare_end,
+                "LEVEL_START_1": prev_month_str(spec.end_month[:7]),
+            }
+        )
     else:
         raise ValueError("SC-21 未知报表类型：%r" % (spec.kind,))
 
@@ -294,14 +430,26 @@ def build_report_params(
 
 def build_report_url(user_info: dict[str, Any], spec: TableSpec) -> str:
     params = build_report_params(user_info, spec)
-    base_params: list[tuple[str, str]] = [("reportlet", spec.reportlet)]
+    tail_pairs: list[tuple[str, str]] = []
     if spec.op:
-        base_params.append(("op", spec.op))
+        tail_pairs.append(("op", spec.op))
     for key, value in params.items():
         if value is None:
             continue
-        base_params.append((str(key), str(value)))
-    return "%s%s?%s" % (SERVER_BASE, REPORT_PATH, urlencode(base_params))
+        tail_pairs.append((str(key), str(value)))
+    query = urlencode(tail_pairs)
+    if spec.viewlet_encoded:
+        return "%s%s?viewlet=%s&%s" % (
+            SERVER_BASE,
+            REPORT_PATH,
+            spec.viewlet_encoded,
+            query,
+        )
+    return "%s%s?%s" % (
+        SERVER_BASE,
+        REPORT_PATH,
+        urlencode([("reportlet", spec.reportlet)] + tail_pairs),
+    )
 
 
 # ================= 帆软报表页面交互 + 同源 fetch 导出 =================
@@ -1064,6 +1212,59 @@ def export_tables(
         slog.info("SC-21 全部月报已齐，跳过下载：%s", folder)
         return resolved_table_paths(folder, data_date)
 
+
+def export_weekly_tables(
+    data_date: str,
+    folder: str,
+    *,
+    user_info: dict[str, Any] | None = None,
+) -> list[str]:
+    """导出指定统计日期的 8 张周报。"""
+    os.makedirs(folder, exist_ok=True)
+    missing = weekly_missing_tables(folder, data_date)
+    if not missing:
+        slog.info("SC-21 周报 8 张表已齐，跳过下载：%s", folder)
+        return weekly_resolved_table_paths(folder, data_date)
+
+    info = user_info if isinstance(user_info, dict) else read_user_info()
+    if not user_info_complete(info):
+        raise RuntimeError("CRM 未登录或 USER_INFO 不完整，无法导出：%s" % (info,))
+
+    total = len(build_weekly_table_specs(data_date))
+    slog.info(
+        "SC-21 周报开始导出 data_date=%s 待导出=%d/%d",
+        data_date,
+        len(missing),
+        total,
+    )
+
+    errors: list[str] = []
+    for spec in missing:
+        if existing_valid_table(folder, spec):
+            continue
+        try:
+            _export_one_finereport(spec, info, folder)
+        except Exception as exc:  # noqa: BLE001
+            slog.error(
+                "SC-21 周报导出失败 [%d] %s：%s", spec.index, spec.filename, exc
+            )
+            errors.append("%s: %s" % (spec.filename, exc))
+
+    still_missing = weekly_missing_tables(folder, data_date)
+    if still_missing:
+        names = "、".join(item.filename for item in still_missing)
+        detail = "；".join(errors[:5])
+        raise RuntimeError(
+            "SC-21 周报仍有 %d/%d 张表未导出成功：%s%s"
+            % (
+                len(still_missing),
+                total,
+                names,
+                ("（%s）" % detail) if detail else "",
+            )
+        )
+    return weekly_resolved_table_paths(folder, data_date)
+
     info = user_info if isinstance(user_info, dict) else read_user_info()
     if not user_info_complete(info):
         raise RuntimeError("CRM 未登录或 USER_INFO 不完整，无法导出：%s" % (info,))
@@ -1103,3 +1304,56 @@ def export_tables(
             )
         )
     return resolved_table_paths(folder, data_date)
+
+
+def export_weekly_tables(
+    data_date: str,
+    folder: str,
+    *,
+    user_info: dict[str, Any] | None = None,
+) -> list[str]:
+    """导出指定统计日期的 8 张周报。"""
+    os.makedirs(folder, exist_ok=True)
+    missing = weekly_missing_tables(folder, data_date)
+    if not missing:
+        slog.info("SC-21 周报 8 张表已齐，跳过下载：%s", folder)
+        return weekly_resolved_table_paths(folder, data_date)
+
+    info = user_info if isinstance(user_info, dict) else read_user_info()
+    if not user_info_complete(info):
+        raise RuntimeError("CRM 未登录或 USER_INFO 不完整，无法导出：%s" % (info,))
+
+    total = len(build_weekly_table_specs(data_date))
+    slog.info(
+        "SC-21 周报开始导出 data_date=%s 待导出=%d/%d",
+        data_date,
+        len(missing),
+        total,
+    )
+
+    errors: list[str] = []
+    for spec in missing:
+        if existing_valid_table(folder, spec):
+            continue
+        try:
+            _export_one_finereport(spec, info, folder)
+        except Exception as exc:  # noqa: BLE001
+            slog.error(
+                "SC-21 周报导出失败 [%d] %s：%s", spec.index, spec.filename, exc
+            )
+            errors.append("%s: %s" % (spec.filename, exc))
+
+    still_missing = weekly_missing_tables(folder, data_date)
+    if still_missing:
+        names = "、".join(item.filename for item in still_missing)
+        detail = "；".join(errors[:5])
+        raise RuntimeError(
+            "SC-21 周报仍有 %d/%d 张表未导出成功：%s%s"
+            % (
+                len(still_missing),
+                total,
+                names,
+                ("（%s）" % detail) if detail else "",
+            )
+        )
+    return weekly_resolved_table_paths(folder, data_date)

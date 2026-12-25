@@ -16,16 +16,27 @@ from sudi_rpa.scenarios.sc_21._disk import (
     archive_file_name,
     build_mail_archive,
     build_table_specs,
+    build_weekly_mail_archive,
+    build_weekly_table_specs,
     clear_scene_outputs,
+    clear_weekly_outputs,
+    last_week_sunday,
     missing_tables,
     plan_data_dates,
+    plan_weekly_data_dates,
     report_month_start_for_run,
     require_report_month_start,
     resolve_target_path,
     resolved_table_paths,
+    same_day_last_year,
     scene_day_dir,
     sniff_table_bytes,
     tables_complete,
+    weekly_archive_file_name,
+    weekly_day_dir,
+    weekly_missing_tables,
+    weekly_resolved_table_paths,
+    weekly_tables_complete,
 )
 from sudi_rpa.scenarios.sc_21._export import (
     _check_warning_json_error,
@@ -33,7 +44,7 @@ from sudi_rpa.scenarios.sc_21._export import (
     build_report_url,
     build_warning_user_info_header,
 )
-from sudi_rpa.scenarios.sc_21._handler import Sc21Handler
+from sudi_rpa.scenarios.sc_21._handler import Sc21Handler, Sc21WeeklyHandler
 
 
 _SAMPLE_USER_INFO = {
@@ -300,6 +311,132 @@ class TestSc21SniffPackAndRunner(unittest.TestCase):
 
             cfg = config_for_entry("intranet", params)
             self.assertEqual(cfg.target_emails, ("biz@example.com",))
+
+
+class TestSc21Weekly(unittest.TestCase):
+    def test_last_week_sunday_all_weekdays(self):
+        # 2026-12-21 is Monday, 2026-12-27 is Sunday -> previous Sunday is 2026-12-20
+        for day_num in range(21, 28):
+            self.assertEqual(
+                last_week_sunday(dt.date(2026, 12, day_num)),
+                dt.date(2026, 12, 20),
+            )
+        # Cross year: 2027-01-01 (Fri) -> 2026-12-27 (Sun)
+        self.assertEqual(
+            last_week_sunday(dt.date(2027, 1, 1)),
+            dt.date(2026, 12, 27),
+        )
+
+    def test_same_day_last_year_leap_day(self):
+        self.assertEqual(same_day_last_year("2028-02-29"), "2027-02-28")
+        self.assertEqual(same_day_last_year("2026-12-20"), "2025-12-20")
+
+    def test_weekly_specs_and_urls(self):
+        specs = build_weekly_table_specs("2026-12-20")
+        self.assertEqual(len(specs), 8)
+        by_key = {s.key: s for s in specs}
+        self.assertEqual(
+            by_key["w_act_prov"].filename, "多活动报表-统计省份表格_20261220.xlsx"
+        )
+        self.assertEqual(
+            by_key["w_act_nat"].filename, "多活动报表-统计全国明细表格_20261220.xlsx"
+        )
+        self.assertEqual(
+            by_key["w_income_d"].filename, "客户收入分析_20261201-20261220.xlsx"
+        )
+
+        # viewlet must stay double-encoded (%252F) rather than triple-encoded
+        url_act_nat = build_report_url(_SAMPLE_USER_INFO, by_key["w_act_nat"])
+        self.assertIn(
+            "viewlet=%252Fps%252Fjt%252F202212_dhd%252F003_SHIJIAN_YX_SD_2_V2.cpt&",
+            url_act_nat,
+        )
+        q_act_nat = parse_qs(urlparse(url_act_nat).query)
+        self.assertEqual(q_act_nat["LEVEL"][0], "1")
+        self.assertEqual(q_act_nat["START_DATE"][0], "2026-01-01")
+        self.assertEqual(q_act_nat["STATIS_DATE_1"][0], "2026-12-20")
+        self.assertEqual(q_act_nat["QUANXIAN"][0], "||||||||696||04254869")
+
+        url_team_dtl = build_report_url(_SAMPLE_USER_INFO, by_key["w_team_dtl"])
+        self.assertIn(
+            "viewlet=%252Fps%252Fjt%252F202212_dhd%252F"
+            "38_ST_EMS_REP_MARKET_SEC_ABNORMAL_DTL_YYYYMMDD_1_V1.cpt&",
+            url_team_dtl,
+        )
+        q_team_dtl = parse_qs(urlparse(url_team_dtl).query)
+        self.assertEqual(q_team_dtl["TOP_1"][0], "100000")
+        self.assertEqual(q_team_dtl["SHOW_1"][0], "0")
+        self.assertEqual(q_team_dtl["MARKETER_TYPE_1"][0], "客户经理','行业经理")
+
+        p_stock = build_report_params(_SAMPLE_USER_INFO, by_key["w_stock"])
+        self.assertNotIn("LIST_PERIOD_1", p_stock)
+        self.assertEqual(p_stock["STATIS_MONTH_1"], "2026-12-20")
+
+        p_compete = build_report_params(_SAMPLE_USER_INFO, by_key["w_compete"])
+        self.assertNotIn("BATCH_NO_1", p_compete)
+        self.assertEqual(p_compete["STATIS_MONTH_1"], "2026-12-20")
+
+        p_inc = build_report_params(_SAMPLE_USER_INFO, by_key["w_income_d"])
+        self.assertEqual(p_inc["STATIS_DATE_START_1"], "2026-12-01")
+        self.assertEqual(p_inc["STATIS_DATE_END_1"], "2026-12-20")
+        self.assertEqual(p_inc["CONT_DATE_START_1"], "2025-12-01")
+        self.assertEqual(p_inc["CONT_DATE_END_1"], "2025-12-20")
+        self.assertEqual(p_inc["LEVEL_START_1"], "2026-11")
+
+    def test_weekly_archive_plan_and_runner(self):
+        self.assertEqual(
+            runner.resolve_step_code("SC-21-周报"), ("SC-21", "weekly")
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            data_date = "2026-12-20"
+            work_dir = os.path.join(tmp, "SC-21")
+            folder = weekly_day_dir(work_dir, data_date)
+            os.makedirs(folder, exist_ok=True)
+
+            cfg = IntranetConfig(work_dir=work_dir, root_dir=tmp)
+            self.assertEqual(
+                plan_weekly_data_dates(cfg, today=dt.date(2026, 12, 22)),
+                ["2026-12-20"],
+            )
+
+            specs = build_weekly_table_specs(data_date)
+            for spec in specs[:-1]:
+                _make_fake_xlsx(os.path.join(folder, spec.filename))
+            self.assertFalse(weekly_tables_complete(folder, data_date))
+            self.assertEqual(len(weekly_missing_tables(folder, data_date)), 1)
+            handler = Sc21WeeklyHandler(
+                data_date=data_date,
+                recipients=["a@example.com"],
+                work_dir=work_dir,
+            )
+            with self.assertRaises(ValueError):
+                handler._generate_report(folder, data_date)
+
+            _make_fake_xlsx(os.path.join(folder, specs[-1].filename))
+            self.assertTrue(weekly_tables_complete(folder, data_date))
+            paths = weekly_resolved_table_paths(folder, data_date)
+            zip_path = build_weekly_mail_archive(paths, folder, data_date)
+            self.assertEqual(
+                os.path.basename(zip_path), weekly_archive_file_name(data_date)
+            )
+            self.assertEqual(
+                os.path.basename(zip_path), "市场营销部每周RPA取数-20261220.zip"
+            )
+            self.assertEqual(
+                handler._mail_title(data_date), "市场营销部每周RPA取数-20261220"
+            )
+
+            plan = runner.plan_step(
+                "SC-21-周报",
+                {"基础文件夹路径": tmp, "数据日期": data_date},
+            )
+            self.assertTrue(plan["continue"])
+            self.assertTrue(plan["need_browser"])
+            self.assertEqual(plan["browser_url"], HOME_PAGE)
+            self.assertEqual(plan["work_items"][0]["start_date"], data_date)
+
+            clear_weekly_outputs(folder, data_date)
+            self.assertEqual(len(weekly_missing_tables(folder, data_date)), 8)
 
 
 if __name__ == "__main__":

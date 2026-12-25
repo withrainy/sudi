@@ -22,6 +22,15 @@ from sudi_rpa.scenarios.sc_21._const import (
     REPORTLET_C005,
     REPORTLET_C006,
     REPORTLET_C014,
+    WEEKLY_ARCHIVE_FILE_TEMPLATE,
+    WEEKLY_REPORTLET_ACT_PROV,
+    WEEKLY_REPORTLET_COMPETE,
+    WEEKLY_REPORTLET_INCOME_D,
+    WEEKLY_REPORTLET_STOCK,
+    WEEKLY_REPORTLET_TARGET,
+    WEEKLY_REPORTLET_TEAM_SUM,
+    WEEKLY_VIEWLET_ACT_NAT_ENCODED,
+    WEEKLY_VIEWLET_TEAM_DTL_ENCODED,
 )
 
 if TYPE_CHECKING:
@@ -42,20 +51,21 @@ _EXT_COMPAT = {
 
 @dataclass(frozen=True)
 class TableSpec:
-    """单张待导出月报任务定义（21 张帆软或 1 张预警简报；1 月共 13 张）。"""
+    """单张待导出任务定义（月报 22/13 张或周报 8 张）。"""
 
     key: str
     index: int
-    kind: str  # "c002" | "c006" | "c014" | "c005" | "c001" | "warning"
+    kind: str  # 月报: c002/c006/c014/c005/c001/warning；周报: w_*
     name: str
     filename: str
-    round_name: str  # "单月" | "区间"
+    round_name: str  # "单月" | "区间" | "每周"
     reportlet: str = ""
+    viewlet_encoded: str = ""
     op: str = ""
-    start_month: str = ""  # YYYY-MM
-    end_month: str = ""  # YYYY-MM
-    compare_start: str = ""  # YYYY-MM
-    compare_end: str = ""  # YYYY-MM
+    start_month: str = ""  # YYYY-MM（月报）或 YYYY-MM-dd（周报）
+    end_month: str = ""  # YYYY-MM（月报）或 YYYY-MM-dd（周报）
+    compare_start: str = ""  # YYYY-MM 或 YYYY-MM-dd
+    compare_end: str = ""  # YYYY-MM 或 YYYY-MM-dd
     # 变体参数
     stock_increase: str = ""
     is_statis_time: str = ""
@@ -570,3 +580,281 @@ def plan_data_dates(
     if is_ready(config.work_dir, latest_text):
         return []
     return [latest_text]
+
+
+# ================= 周报（SC-21-周报）：日期、8 张表、落盘与打包 =================
+
+
+def last_week_sunday(run_day: dt.date | None = None) -> dt.date:
+    """返回相对运行日的「上一周的周日」（无论周一~周日运行均指向最近一个已过去的周日）。"""
+    day = run_day or dt.date.today()
+    return day - dt.timedelta(days=day.weekday() + 1)
+
+
+def require_weekly_date(day_text: str) -> str:
+    text = (day_text or "").strip()[:10]
+    try:
+        day = dt.date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(
+            "SC-21 周报「数据日期」格式应为 yyyy-MM-dd，收到 %r" % day_text
+        ) from exc
+    return day.strftime("%Y-%m-%d")
+
+
+def same_day_last_year(day_text: str) -> str:
+    """去年同日（处理 2 月 29 日 → 2 月 28 日）。"""
+    day = dt.date.fromisoformat(require_weekly_date(day_text))
+    target_year = day.year - 1
+    max_day = calendar.monthrange(target_year, day.month)[1]
+    return dt.date(target_year, day.month, min(day.day, max_day)).strftime("%Y-%m-%d")
+
+
+def weekly_day_compact(data_date: str) -> str:
+    return dt.date.fromisoformat(require_weekly_date(data_date)).strftime("%Y%m%d")
+
+
+def weekly_day_dir(work_dir: str, data_date: str) -> str:
+    return os.path.join(work_dir, "weekly", require_weekly_date(data_date))
+
+
+def is_weekly_ready(work_dir: str, data_date: str) -> bool:
+    folder = weekly_day_dir(work_dir, data_date)
+    return os.path.isfile(os.path.join(folder, "ready.flag"))
+
+
+def build_weekly_table_specs(data_date: str) -> tuple[TableSpec, ...]:
+    """生成指定统计日期的 8 张周报任务清单。"""
+    stat_str = require_weekly_date(data_date)
+    stat_day = dt.date.fromisoformat(stat_str)
+    day_compact = stat_day.strftime("%Y%m%d")
+    month_first = stat_day.replace(day=1).strftime("%Y-%m-%d")
+    month_first_compact = stat_day.replace(day=1).strftime("%Y%m%d")
+    cmp_start = dt.date(stat_day.year - 1, stat_day.month, 1).strftime("%Y-%m-%d")
+    cmp_end = same_day_last_year(stat_str)
+    year_first = dt.date(stat_day.year, 1, 1).strftime("%Y-%m-%d")
+
+    specs: list[TableSpec] = []
+
+    def add(**kwargs) -> None:
+        specs.append(TableSpec(index=len(specs) + 1, round_name="每周", **kwargs))
+
+    add(
+        key="w_act_prov",
+        kind="w_act_prov",
+        name="多活动报表-省份",
+        filename="多活动报表-统计省份表格_%s.xlsx" % day_compact,
+        reportlet=WEEKLY_REPORTLET_ACT_PROV,
+        start_month=year_first,
+        end_month=stat_str,
+    )
+    add(
+        key="w_act_nat",
+        kind="w_act_nat",
+        name="多活动报表-全国明细",
+        filename="多活动报表-统计全国明细表格_%s.xlsx" % day_compact,
+        viewlet_encoded=WEEKLY_VIEWLET_ACT_NAT_ENCODED,
+        start_month=year_first,
+        end_month=stat_str,
+    )
+    add(
+        key="w_target",
+        kind="w_target",
+        name="寄递营销目标完成进度监控表",
+        filename="寄递营销目标完成进度监控表_%s.xlsx" % day_compact,
+        reportlet=WEEKLY_REPORTLET_TARGET,
+        start_month=stat_str,
+        end_month=stat_str,
+    )
+    add(
+        key="w_team_sum",
+        kind="w_team_sum",
+        name="各省营销人员队伍建设及业绩完成情况表-汇总表",
+        filename="各省营销人员队伍建设及业绩完成情况表-汇总表_%s.xlsx" % day_compact,
+        reportlet=WEEKLY_REPORTLET_TEAM_SUM,
+        start_month=stat_str,
+        end_month=stat_str,
+    )
+    add(
+        key="w_team_dtl",
+        kind="w_team_dtl",
+        name="各省营销人员队伍建设及业绩完成情况表-明细表",
+        filename="各省营销人员队伍建设及业绩完成情况表-明细表_%s.xlsx" % day_compact,
+        viewlet_encoded=WEEKLY_VIEWLET_TEAM_DTL_ENCODED,
+        start_month=stat_str,
+        end_month=stat_str,
+    )
+    add(
+        key="w_stock",
+        kind="w_stock",
+        name="存量提升成效监控报表",
+        filename="存量提升成效监控报表_%s.xlsx" % day_compact,
+        reportlet=WEEKLY_REPORTLET_STOCK,
+        start_month=stat_str,
+        end_month=stat_str,
+    )
+    add(
+        key="w_compete",
+        kind="w_compete",
+        name="竞品策反成效监控报表",
+        filename="竞品策反成效监控报表_%s.xlsx" % day_compact,
+        reportlet=WEEKLY_REPORTLET_COMPETE,
+        start_month=stat_str,
+        end_month=stat_str,
+    )
+    add(
+        key="w_income_d",
+        kind="w_income_d",
+        name="客户收入分析（日）",
+        filename="客户收入分析_%s-%s.xlsx" % (month_first_compact, day_compact),
+        reportlet=WEEKLY_REPORTLET_INCOME_D,
+        start_month=month_first,
+        end_month=stat_str,
+        compare_start=cmp_start,
+        compare_end=cmp_end,
+    )
+    return tuple(specs)
+
+
+def weekly_missing_tables(folder: str, data_date: str) -> list[TableSpec]:
+    specs = build_weekly_table_specs(data_date)
+    return [spec for spec in specs if not existing_valid_table(folder, spec)]
+
+
+def weekly_tables_complete(folder: str, data_date: str) -> bool:
+    return not weekly_missing_tables(folder, data_date)
+
+
+def weekly_resolved_table_paths(folder: str, data_date: str) -> list[str]:
+    specs = build_weekly_table_specs(data_date)
+    out: list[str] = []
+    missing: list[str] = []
+    for spec in specs:
+        found = existing_valid_table(folder, spec)
+        if not found:
+            missing.append(spec.filename)
+        else:
+            out.append(found)
+    if missing:
+        raise ValueError(
+            "SC-21 周报缺少 %d/%d 张有效表：%s"
+            % (len(missing), len(specs), "、".join(missing))
+        )
+    return out
+
+
+def weekly_archive_file_name(data_date: str) -> str:
+    return WEEKLY_ARCHIVE_FILE_TEMPLATE.format(
+        yyyymmdd=weekly_day_compact(data_date)
+    )
+
+
+def weekly_archive_path(folder: str, data_date: str) -> str:
+    return os.path.join(folder, weekly_archive_file_name(data_date))
+
+
+def build_weekly_mail_archive(
+    source_paths: list[str], folder: str, data_date: str
+) -> str:
+    if not source_paths:
+        raise ValueError("SC-21 周报缺少可打包的表文件")
+    names = [os.path.basename(path) for path in source_paths]
+    if len(set(names)) != len(names):
+        raise ValueError("SC-21 周报表文件名重复，无法安全打包")
+    target = weekly_archive_path(folder, data_date)
+    if _archive_is_valid(target, names):
+        try:
+            target_mtime = os.path.getmtime(target)
+            fresh = all(
+                os.path.getmtime(path) <= target_mtime
+                for path in source_paths
+            )
+        except OSError:
+            fresh = False
+        if fresh:
+            slog.info("SC-21 周报 ZIP 已存在且有效，复用：%s", target)
+            return target
+    os.makedirs(folder, exist_ok=True)
+    fd, staged = tempfile.mkstemp(prefix=".sc21w_", suffix=".zip", dir=folder)
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(
+            staged,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=6,
+            allowZip64=True,
+        ) as archive:
+            for path, name in zip(source_paths, names):
+                if not os.path.isfile(path):
+                    raise FileNotFoundError("SC-21 周报表文件不存在：%s" % path)
+                archive.write(path, arcname=name)
+        if not _archive_is_valid(staged, names):
+            raise ValueError("SC-21 周报 ZIP 校验失败，不落盘")
+        os.replace(staged, target)
+    except Exception:
+        if os.path.isfile(staged):
+            try:
+                os.remove(staged)
+            except OSError:
+                pass
+        raise
+    slog.info(
+        "SC-21 周报 ZIP 打包完成：%d 张表 path=%s bytes=%d",
+        len(source_paths),
+        target,
+        os.path.getsize(target),
+    )
+    return target
+
+
+def clear_weekly_outputs(folder: str, data_date: str) -> None:
+    """手工指定周报统计日重做：清表文件、ZIP、幂等标记与发信记录。"""
+    if not folder or not os.path.isdir(folder):
+        return
+    expected_stems = {_stem(s.filename) for s in build_weekly_table_specs(data_date)}
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if os.path.isdir(path):
+            if name == ".mail_sent":
+                shutil.rmtree(path, ignore_errors=True)
+            continue
+        ext = os.path.splitext(name)[1].lower()
+        should_remove = (
+            (_stem(name) in expected_stems and ext in EXCEL_EXTS)
+            or ext in (".zip", ".part")
+            or name in ("ready.flag", "processed.flag", "downloaded.flag")
+        )
+        if should_remove:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def plan_weekly_data_dates(
+    config: "IntranetConfig",
+    *,
+    today: dt.date | None = None,
+) -> list[str]:
+    manual = [
+        str(d).strip()[:10]
+        for d in (config.data_dates or ())
+        if str(d).strip()
+    ]
+    if manual:
+        seen: set[str] = set()
+        out: list[str] = []
+        for day in manual:
+            if len(day) < 10:
+                continue
+            text = require_weekly_date(day)
+            if text in seen:
+                continue
+            seen.add(text)
+            out.append(text)
+        return out
+    target_text = last_week_sunday(today).strftime("%Y-%m-%d")
+    if is_weekly_ready(config.work_dir, target_text):
+        return []
+    return [target_text]
