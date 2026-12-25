@@ -932,11 +932,28 @@ def probe_login(username, password, org_code=None):
 
 
 def logout():
-    """退出登录：用 webClient 直连注销 URL，与 login() 对称的封装。
+    """退出登录：按当前页面主域名/IP 自动识别平台，兼容未更新的旧壳。
 
-    流程在登录→执行→通知之后调用本函数。若当前仍在 CAS 登录页（未进站），
-    则跳过注销，避免登录失败时旧壳仍调用本函数白等。返回 True 表示已发起注销。
+    若当前页面属于 CRM / 服质平台，则直接转派对应平台注销，不再误走新一代 CAS 注销；
+    若当前仍在 CAS 登录页（未进站），则跳过注销。返回 True 表示已发起注销。
     """
+    try:
+        from sudi_rpa.runner import detect_current_login_kind
+
+        detected = detect_current_login_kind()
+    except Exception:  # noqa: BLE001
+        detected = ""
+    if detected == "crm":
+        from sudi_rpa.platforms.crm.login import logout as crm_logout
+
+        slog.info("当前页面为 CRM，自动转派 CRM 注销")
+        return bool(crm_logout())
+    if detected == "quality_platform":
+        from sudi_rpa.platforms.quality_platform.login import logout as qp_logout
+
+        slog.info("当前页面为服质平台，自动转派服质注销")
+        return bool(qp_logout())
+
     try:
         hint = str(_web().execute_script(_SHOULD_LOGOUT_SCRIPT) or "")
     except Exception as exc:

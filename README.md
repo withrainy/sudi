@@ -91,7 +91,7 @@ open_report("ps/jd_fbis/202212_yx/002_….cpt", session["identity"])
 open_page("/retention/customerAlertRiseRule/alertBriefReport")
 ```
 
-注销走包内通用入口 `sudi_rpa.logout`，壳不写 CRM 点选步骤。场景包尚未接入；两法（SC-21）后续走本平台层。
+注销走包内通用入口 `sudi_rpa.logout`，壳不写 CRM 点选步骤。已接入场景：`gn_93`、`gn_94`、`gn_96`（GN-96-1）、`sc_21`（市场部两法通报取数：月报 `SC-21` / `SC-21-月报`、周报 `SC-21-周报`）。
 
 ## 版本
 
