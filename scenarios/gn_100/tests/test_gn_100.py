@@ -386,10 +386,10 @@ class TestSampleDataAndReport(unittest.TestCase):
             self.assertEqual(ws2.cell(row, 3).value, "20日")
             self.assertEqual(ws2.cell(row, 4).value, 4595)
             self.assertEqual(ws2.cell(row, 5).value, 1.75)
-            for col in range(2, 18):
-                self.assertEqual(ws2.cell(row, col).fill.fill_type, "solid")
-                self.assertEqual(ws2.cell(row, col).fill.fgColor.rgb, "FFD9D9D9")
-                self.assertIsNone(ws2.cell(row + 1, col).fill.fill_type)
+            # 快包表周末不标灰：所有日期行 B:Q 均不填充
+            for day_row in range(8, 39):
+                for col in range(2, 18):
+                    self.assertIsNone(ws2.cell(day_row, col).fill.fill_type)
 
     def test_month_accumulation_and_month_layout(self):
         raw1 = self._raw1()

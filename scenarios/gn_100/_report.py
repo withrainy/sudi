@@ -27,6 +27,7 @@ from openpyxl.styles import PatternFill
 
 from sudi_rpa import logger as slog
 from sudi_rpa.scenarios.gn_100._const import (
+    DATA1,
     DATA_KEYS,
     DATASET_PRODUCT_NAMES,
     DATE_COL,
@@ -147,7 +148,7 @@ def _apply_month_layout(ws, kind: str, data_date: str) -> None:
             current = dt.date(day.year, day.month, day_no)
             ws["%s%d" % (DATE_COL, row)] = (current - _EPOCH).days
             ws["%s%d" % (DAY_LABEL_COL, row)] = "%d日" % day_no
-            is_weekend = current.weekday() >= 5
+            is_weekend = kind == DATA1 and current.weekday() >= 5
             if has_weekday:
                 ws["%s%d" % (WEEKDAY_COL, row)] = WEEKDAY_CN[
                     current.weekday()
