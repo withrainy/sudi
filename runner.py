@@ -16,6 +16,8 @@ import pkgutil
 import re
 from typing import Any, Callable, Mapping, MutableMapping
 
+from urllib.parse import urlparse
+
 from sudi_rpa.errors import LoginError
 from sudi_rpa.flow_params import (
     LOGIN_SESSION_KEY,
@@ -184,6 +186,41 @@ def _session_login_kinds(session: Mapping[str, Any] | None) -> list[str]:
     return [str(kind).strip() for kind, flag in by_kind.items() if flag and str(kind).strip()]
 
 
+def detect_login_kind_from_url(url: str) -> str:
+    """按当前页面 URL 的主域名 / IP 识别所属平台 login_kind。"""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        host = (urlparse(text).hostname or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        host = ""
+    if not host:
+        return ""
+    if host == "sd.crm.chinapost.com.cn" or host.endswith(".crm.chinapost.com.cn"):
+        return "crm"
+    if host == "10.4.188.1":
+        return "xinyidai"
+    if host == "10.5.166.250":
+        return "quality_platform"
+    return ""
+
+
+def detect_current_login_kind() -> str:
+    """读取当前浏览器页面 location.href，按主域名/IP 识别平台。"""
+    try:
+        from packages.webdriver import webClient
+
+        url = str(webClient.execute_script("return location.href || '';") or "").strip()
+    except Exception as exc:  # noqa: BLE001
+        slog.warning("探测当前浏览器页面地址失败: %s", exc)
+        return ""
+    kind = detect_login_kind_from_url(url)
+    if kind:
+        slog.info("按当前页面主机识别平台 login_kind=%s url=%s", kind, url[:120])
+    return kind
+
+
 def _logout_handler(login_kind: str):
     kind = (login_kind or "").strip()
     if kind == "xinyidai":
@@ -202,7 +239,7 @@ def _logout_handler(login_kind: str):
 
 
 def logout(login_kinds: Any = None) -> dict[str, Any]:
-    """壳通用注销入口。按本次 ``login_kinds`` 分发到各平台，壳不感知具体注销方式。
+    """壳通用注销入口。优先按 ``login_kinds`` 分发；未传时自动按当前页面主域名/IP 识别。
 
     ``login_kinds`` 可以是 ``execute_step`` 的返回 dict、kind 列表，或单个 kind 字符串。
     """
@@ -213,6 +250,10 @@ def logout(login_kinds: Any = None) -> dict[str, Any]:
         kinds = [login_kinds.strip()] if login_kinds.strip() else []
     elif isinstance(login_kinds, (list, tuple)):
         kinds = [str(item).strip() for item in login_kinds if str(item).strip()]
+    if not kinds:
+        detected = detect_current_login_kind()
+        if detected:
+            kinds = [detected]
     done: list[dict[str, Any]] = []
     skipped: list[str] = []
     for kind in kinds:
@@ -229,7 +270,7 @@ def logout(login_kinds: Any = None) -> dict[str, Any]:
             slog.warning("注销失败 login_kind=%s: %s", kind, exc)
             done.append({"kind": kind, "ok": False, "error": str(exc)})
     if not kinds:
-        slog.info("本次无 login_kind，跳过注销")
+        slog.info("本次无 login_kind 且未识别当前页面平台，跳过注销")
     return {"ok": True, "done": done, "skipped": skipped}
 
 

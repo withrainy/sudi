@@ -657,9 +657,10 @@ return (function(opts){
   if(sign) headers['Sign'] = sign;
   if(opts.userInfoHeader) headers['userInfo'] = opts.userInfoHeader;
 
+  var targetUrl = (window.location && window.location.origin ? window.location.origin : '') + (opts.path || '');
   (async function(){
     try{
-      var resp = await fetch(opts.url, {
+      var resp = await fetch(targetUrl, {
         method: 'POST',
         credentials: 'same-origin',
         headers: headers,
@@ -921,11 +922,10 @@ def _export_warning_via_api(
         user_info.get("industryType") or WARNING_BUSINESS_LINE_DEFAULT
     ).strip()
     user_header = build_warning_user_info_header(user_info)
-    url = "%s%s" % (SERVER_BASE, WARNING_API_PATH)
     started = _web().execute_script(
         _JS_WARNING_API_FETCH,
         {
-            "url": url,
+            "path": WARNING_API_PATH,
             "businessLine": busi,
             "userInfoHeader": user_header,
             "body": {
