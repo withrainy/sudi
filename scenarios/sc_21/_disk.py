@@ -623,7 +623,7 @@ def weekly_day_compact(data_date: str) -> str:
 
 
 def weekly_day_dir(work_dir: str, data_date: str) -> str:
-    return os.path.join(work_dir, "weekly", require_weekly_date(data_date))
+    return os.path.join(work_dir, require_weekly_date(data_date))
 
 
 def is_weekly_ready(work_dir: str, data_date: str) -> bool:
@@ -632,9 +632,7 @@ def is_weekly_ready(work_dir: str, data_date: str) -> bool:
 
 
 def weekly_monthly_day_dir(work_dir: str, data_date: str) -> str:
-    return os.path.join(
-        work_dir, "weekly_monthly", require_report_month_start(data_date)
-    )
+    return os.path.join(work_dir, require_report_month_start(data_date))
 
 
 def is_weekly_monthly_ready(work_dir: str, data_date: str) -> bool:

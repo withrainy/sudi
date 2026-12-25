@@ -16,12 +16,12 @@ from sudi_rpa.flow_params import (
     work_dir,
 )
 from sudi_rpa.platforms.crm.const import HOME_PAGE
-from sudi_rpa.scenarios.sc_21._const import DEMAND
+from sudi_rpa.scenarios.sc_21._const import WORK_DIR_NAME_BY_ENTRY
 
 
 @dataclass
 class IntranetConfig:
-    """work_dir = 基础路径/SC-21；root_dir = 基础路径。"""
+    """work_dir = 基础路径/<步骤码>（SC-21-月报 / SC-21-周报 / SC-21-周报-月度）；root_dir = 基础路径。"""
 
     work_dir: str
     root_dir: str
@@ -59,7 +59,7 @@ def config_for_entry(entry: str, params: Mapping[str, Any]) -> IntranetConfig:
             "SC-21 仅支持入口 intranet / weekly / weekly_monthly，收到 %r" % entry
         )
     base = str(params.get("基础文件夹路径") or "").strip()
-    wd = work_dir(base, DEMAND)
+    wd = work_dir(base, WORK_DIR_NAME_BY_ENTRY[entry])
     root = (base or "").strip() or wd
     injected = params.get(TARGET_EMAILS_PARAM)
     if injected is not None:

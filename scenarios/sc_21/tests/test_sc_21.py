@@ -326,6 +326,15 @@ class TestSc21SniffPackAndRunner(unittest.TestCase):
 
             cfg = config_for_entry("intranet", params)
             self.assertEqual(cfg.target_emails, ("biz@example.com",))
+            self.assertEqual(cfg.work_dir, os.path.join(tmp, "SC-21-月报"))
+            self.assertEqual(
+                config_for_entry("weekly", params).work_dir,
+                os.path.join(tmp, "SC-21-周报"),
+            )
+            self.assertEqual(
+                config_for_entry("weekly_monthly", params).work_dir,
+                os.path.join(tmp, "SC-21-周报-月度"),
+            )
 
 
 class TestSc21Weekly(unittest.TestCase):
@@ -419,8 +428,9 @@ class TestSc21Weekly(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             data_date = "2026-12-20"
-            work_dir = os.path.join(tmp, "SC-21")
+            work_dir = os.path.join(tmp, "SC-21-周报")
             folder = weekly_day_dir(work_dir, data_date)
+            self.assertEqual(folder, os.path.join(tmp, "SC-21-周报", data_date))
             os.makedirs(folder, exist_ok=True)
 
             cfg = IntranetConfig(work_dir=work_dir, root_dir=tmp)
@@ -506,8 +516,11 @@ class TestSc21Weekly(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             data_date = "2026-11-01"
-            work_dir = os.path.join(tmp, "SC-21")
+            work_dir = os.path.join(tmp, "SC-21-周报-月度")
             folder = weekly_monthly_day_dir(work_dir, data_date)
+            self.assertEqual(
+                folder, os.path.join(tmp, "SC-21-周报-月度", data_date)
+            )
             os.makedirs(folder, exist_ok=True)
 
             cfg = IntranetConfig(work_dir=work_dir, root_dir=tmp)
@@ -551,22 +564,28 @@ class TestSc21Weekly(unittest.TestCase):
             self.assertIn("2026-11-30", body)
             self.assertIn("2026-11-01～2026-11-30", body)
 
-            # Isolation of task_id and folder across all 3 handlers
-            h_month = Sc21Handler(data_date=data_date, work_dir=work_dir)
-            h_week = Sc21WeeklyHandler(data_date="2026-11-01", work_dir=work_dir)
-            self.assertEqual(
-                len({h_month.task_id, h_week.task_id, handler.task_id}), 3
+            # Isolation & alignment of task_id, scene_dir and status_path across all 3 handlers
+            from sudi_rpa.platforms.xinyidai.status import _status_path
+
+            h_month = Sc21Handler(
+                data_date=data_date, work_dir=os.path.join(tmp, "SC-21-月报")
+            )
+            h_week = Sc21WeeklyHandler(
+                data_date="2026-11-01", work_dir=os.path.join(tmp, "SC-21-周报")
             )
             self.assertEqual(
-                len(
-                    {
-                        h_month.scene_dir(data_date),
-                        h_week.scene_dir("2026-11-01"),
-                        handler.scene_dir(data_date),
-                    }
-                ),
-                3,
+                [h_month.task_id, h_week.task_id, handler.task_id],
+                ["SC-21-月报", "SC-21-周报", "SC-21-周报-月度"],
             )
+            for h, d in (
+                (h_month, data_date),
+                (h_week, "2026-11-01"),
+                (handler, data_date),
+            ):
+                self.assertEqual(
+                    os.path.dirname(_status_path(tmp, h.task_id, d)),
+                    h.scene_dir(d),
+                )
 
             plan = runner.plan_step(
                 "SC-21-周报-月度",

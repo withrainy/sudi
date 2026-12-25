@@ -29,10 +29,20 @@ from __future__ import annotations
 DEMAND = "SC-21"
 ENTRY_NAMES = ("intranet", "weekly", "weekly_monthly")
 
+STEP_CODE_MONTHLY = "SC-21-月报"
+STEP_CODE_WEEKLY = "SC-21-周报"
+STEP_CODE_WEEKLY_MONTHLY = "SC-21-周报-月度"
+
 STEP_CODES: dict[str, str] = {
-    "SC-21-月报": "intranet",
-    "SC-21-周报": "weekly",
-    "SC-21-周报-月度": "weekly_monthly",
+    STEP_CODE_MONTHLY: "intranet",
+    STEP_CODE_WEEKLY: "weekly",
+    STEP_CODE_WEEKLY_MONTHLY: "weekly_monthly",
+}
+
+WORK_DIR_NAME_BY_ENTRY: dict[str, str] = {
+    "intranet": STEP_CODE_MONTHLY,
+    "weekly": STEP_CODE_WEEKLY,
+    "weekly_monthly": STEP_CODE_WEEKLY_MONTHLY,
 }
 
 NEEDS_BROWSER_ENTRIES = frozenset({"intranet", "weekly", "weekly_monthly"})

@@ -8,10 +8,12 @@ from sudi_rpa import logger as slog
 from sudi_rpa.platforms.xinyidai.handler_base import HandlerBase
 from sudi_rpa.platforms.xinyidai.runtime import get_root_dir
 from sudi_rpa.scenarios.sc_21._const import (
-    DEMAND,
     MAIL_BODY,
     MAIL_SUBJECT,
     SCENE_NAME,
+    STEP_CODE_MONTHLY,
+    STEP_CODE_WEEKLY,
+    STEP_CODE_WEEKLY_MONTHLY,
     WEEKLY_MAIL_BODY,
     WEEKLY_MAIL_SUBJECT,
     WEEKLY_MONTHLY_MAIL_BODY,
@@ -73,7 +75,7 @@ class Sc21Handler(HandlerBase):
         work_dir: str = "",
     ):
         super().__init__(
-            task_id=DEMAND,
+            task_id=STEP_CODE_MONTHLY,
             frequency="每月3号",
             recipients=recipients,
         )
@@ -188,7 +190,7 @@ class Sc21WeeklyHandler(HandlerBase):
         work_dir: str = "",
     ):
         super().__init__(
-            task_id="SC-21-周报",
+            task_id=STEP_CODE_WEEKLY,
             frequency="每周二",
             recipients=recipients,
         )
@@ -198,7 +200,7 @@ class Sc21WeeklyHandler(HandlerBase):
     def _work_root(self) -> str:
         if self._work_dir:
             return self._work_dir
-        return os.path.join(get_root_dir(), DEMAND)
+        return os.path.join(get_root_dir(), self.task_id)
 
     def scene_dir(self, data_date):
         return weekly_day_dir(
@@ -298,7 +300,7 @@ class Sc21WeeklyMonthlyHandler(HandlerBase):
         work_dir: str = "",
     ):
         super().__init__(
-            task_id="SC-21-周报-月度",
+            task_id=STEP_CODE_WEEKLY_MONTHLY,
             frequency="每月1号",
             recipients=recipients,
         )
@@ -308,7 +310,7 @@ class Sc21WeeklyMonthlyHandler(HandlerBase):
     def _work_root(self) -> str:
         if self._work_dir:
             return self._work_dir
-        return os.path.join(get_root_dir(), DEMAND)
+        return os.path.join(get_root_dir(), self.task_id)
 
     def scene_dir(self, data_date):
         return weekly_monthly_day_dir(
