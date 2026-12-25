@@ -171,7 +171,7 @@ class Sc21WeeklyHandler(HandlerBase):
         work_dir: str = "",
     ):
         super().__init__(
-            task_id=DEMAND,
+            task_id="SC-21-周报",
             frequency="每周二",
             recipients=recipients,
         )
@@ -181,7 +181,7 @@ class Sc21WeeklyHandler(HandlerBase):
     def _work_root(self) -> str:
         if self._work_dir:
             return self._work_dir
-        return os.path.join(get_root_dir(), self.task_id)
+        return os.path.join(get_root_dir(), DEMAND)
 
     def scene_dir(self, data_date):
         return weekly_day_dir(
