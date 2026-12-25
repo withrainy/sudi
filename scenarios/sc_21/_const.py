@@ -1,0 +1,136 @@
+# -*- coding: utf-8 -*-
+"""SC-21 市场部两法通报取数（登记册 21-SC）常量定义。
+
+本期接入「每月 RPA 取数」（22 张表；1 月无区间轮共 13 张）：
+  - 客户收入分析（月）       3 态（全部/存量/新增）× 2 轮 = 6
+  - 流失客户分析（月）       6 态 × 2 轮                  = 12
+  - 重点关注客户情况月表-业财                             = 1
+  - 流失挽回客户跟进情况统计报表（月）                    = 1
+  - 流失客户跟进情况统计报表（月）                        = 1
+  - 预警简报（CRM Vue/API）                               = 1
+
+「每周 RPA 取数」暂未迁入（待办）。
+需求 4.1 整体运行异常预警邮件按业务要求忽略，仅返回失败 outcome。
+"""
+from __future__ import annotations
+
+DEMAND = "SC-21"
+ENTRY_NAMES = ("intranet",)
+
+STEP_CODES: dict[str, str] = {
+    "SC-21": "intranet",
+    "SC-21-月报": "intranet",
+}
+
+NEEDS_BROWSER_ENTRIES = frozenset({"intranet"})
+SCENE_NAME = "两法通报取数（每月）"
+
+# 月报：仅本期报告月（默认上一自然月）
+BACKFILL_LOOKBACK_DAYS = 10
+DEFAULT_OFFSET_DAYS = 0
+
+# ---- FineReport 固定路径 ----
+REPORT_PATH = "/WebReport_SD/decision/view/report"
+EXPORT_FLAG = "0"
+
+REPORTLET_C002 = "ps/jd_fbis/202212_yx/002_ST_CMS_FBIS_MC_CUST_DTL_ANALY_M.cpt"
+REPORTLET_C006 = "ps/jd_fbis/202212_yx/006_ST_CMS_FBIS_MC_CUST_DTL_ANALY_M.cpt"
+REPORTLET_C014 = "ps/jd/wz/14_ST_EMS_BCK_FOCUS_CUST_INCOME_ANALY_YYYYMM_V2_1.cpt"
+REPORTLET_C005 = "ps/jd/wz/05_EMS_KNOW_CHANGE_LOST_RECOVER_CUST_1.cpt"
+REPORTLET_C001 = "ps/jd/wz/01_ST_EMS_CUST_LOST_FOLLOW_M_20230420.cpt"
+
+# ---- HAR 实测公共参数常量 ----
+LEVEL_FIXED = "1"
+TOTAL_LEVEL_PROVINCE = "2"  # 省 / 省份
+TOTAL_TYPE_ZONE = "0"  # 按区划
+WITH_THEN_LOWER_YES = "1"
+STATISTICAL_UNIT_1 = "1"
+STATISTICAL_UNIT_2 = "0"
+IS_CANCEL_CUST_NO = "0"
+TOP_1 = "10000"
+TOP_2 = "340000"
+PROV_ID_HQ = "00000100','00003500"
+PROV_ID_HQ_WITH_UNKNOWN = "00000100','00003500','999998"
+
+# c002 客户收入分析（月）
+C002_SHOW_TYPE_BY_SPEC = "1"  # 按专业展开
+C002_IS_STATIS_TYPE_LEGAL = "1"  # 法定客户
+C002_IS_SHOW = "1"
+C002_TEXTEDI_C = (
+    'PROV_ID+"||"+CITY_ID+"||"+COUNTY_ID+"||"+DOT_ORG_ID+"||"+orgId+'
+    '"||"+operatorCode+"||"+STAT_START_DATE+"||"+STAT_END_DATE+'
+    '"||"+CONT_START_DATE+"||"+CONT_END_DATE'
+)
+# (中文标签, STOCK_INCREASE_1, IS_STATIS_TIME)
+C002_STATES: tuple[tuple[str, str, str], ...] = (
+    ("全部", "2", "+"),
+    ("存量", "0", "1"),
+    ("新增", "1", "1"),
+)
+
+# c006 流失客户分析（月）
+C006_IS_STATIS_TYPE_LEGAL = "1"  # 法定客户
+C006_SHOW_TYPE = "1"
+C006_LOST_CUST_ALL = "1"  # 全部
+C006_LOST_CUST_NON_ECO = "0"  # 非电商（crm2.har 实测）
+C006_SPEC_ALL = "01','02','03','04','06','999998"
+# (中文标签, SPEC_TYPE_ID_1, LOST_CUST_TYPE_1)
+C006_VARIANTS: tuple[tuple[str, str, str], ...] = (
+    ("全选", C006_SPEC_ALL, C006_LOST_CUST_ALL),
+    ("特快", "01", C006_LOST_CUST_ALL),
+    ("快包", "02", C006_LOST_CUST_ALL),
+    ("国际", "03", C006_LOST_CUST_ALL),
+    ("特快加快包", "01','02", C006_LOST_CUST_ALL),
+    ("全选-非电商", C006_SPEC_ALL, C006_LOST_CUST_NON_ECO),
+)
+
+# c014 重点关注客户情况月表-业财（crm3.har 实测）
+C014_CUST_STAT_LEGAL = "1"  # 法定客户
+C014_FULL_SPEC = "0"
+C014_LAST_Y_CUST_LVL = "100"
+C014_SHOW_TYPE = "1"
+
+# c005 / c001 流失挽回与流失跟进（op=view）
+ACC_TYPE_CURRENT_YEAR = "2"  # 当年
+IS_MAX_FLAG = "1"
+
+# ---- 预警简报（CRM Vue / JSON POST 接口） ----
+WARNING_API_PATH = "/keyCustomersWarning/v2/rules/exportSummaryData"
+WARNING_PAGE_PATH = "/retention/customerAlertRiseRule/alertBriefReport"
+WARNING_GROUP_ID = 33
+WARNING_RULE_GROUP = "总部、集团规则组"
+WARNING_SUMMARY_TAB = "按收入预警汇总表"
+WARNING_BUSINESS_LINE_DEFAULT = "B"
+
+# ---- 产物与邮件模板（按需求书 3.3） ----
+ARCHIVE_FILE_TEMPLATE = "市场营销部每月RPA取数-{yyyymm}.zip"
+MAIL_SUBJECT = "市场营销部每月RPA取数-{yyyymm}"
+MAIL_BODY = (
+    "两法通报取数已执行完成。\n\n"
+    "报告月：{period}\n"
+    "实际打包：{packed_count} 个表（应有 {expected_count} 个）\n"
+    "压缩包：{zip_name}\n\n"
+    "包含文件：\n"
+    "{file_lines}"
+)
+
+# ---- 超时与重试（需求 4.1：单表尝试三次） ----
+EXPORT_RETRY_TIMES = 3
+PAGE_LOAD_TIMEOUT_SEC = 180
+EXPORT_TIMEOUT_SEC = 300
+WARNING_API_TIMEOUT_SEC = 60
+WARNING_UI_TIMEOUT_SEC = 240
+POLL_INTERVAL_SEC = 0.5
+RETRY_PAUSE_SEC = 2.0
+
+SIDE_BY_NUM: dict[int, str] = {
+    1: "intranet",
+}
+
+BIZ_BY_SIDE_NUM: dict[int, dict[int, str]] = {}
+
+
+def resolve_entry_nums(side: int, biz: int | None = None) -> str | None:
+    if biz is not None:
+        return (BIZ_BY_SIDE_NUM.get(side) or {}).get(biz)
+    return SIDE_BY_NUM.get(side)
