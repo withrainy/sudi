@@ -280,6 +280,23 @@ def _query_summary_from_html(html_text, label):
     return None
 
 
+def _summary_error(summary, label):
+    """检查查询汇总是否可用于制表；可用返回空串，否则返回原因。"""
+    if not summary:
+        return '%s /result 返回 HTML 中没有可解析的结果表格' % label
+    labels = summary.get('labels') or {}
+    names = [output_name for _, output_name in _PROJECT_LABELS.get(label, ())]
+    lacking = [] if summary.get('total') is not None else ['合计滞留总量']
+    lacking.extend(name for name in names if labels.get(name) is None)
+    if lacking:
+        return '%s 查询结果表格缺少：%s' % (label, '、'.join(lacking))
+    label_total = sum(labels[name] for name in names)
+    if summary['total'] != label_total:
+        return '%s 查询结果中合计滞留总量与指定项目行数量不一致：合计=%d，项目行合计=%d' % (
+            label, summary['total'], label_total)
+    return ''
+
+
 def resolve_stat_range(data_date):
     """数据日期 → 统计日期区间 (start, end)，date 对象。
 
@@ -306,13 +323,37 @@ class Gn41Handler(HandlerBase):
     message_keys = ('summary_message',)   # process() 交付 messages 中用于邮件正文的消息键
 
     def _download_files_complete(self, data_date):
-        """兼容历史目录：两个项目详情 xls 全部存在时视为下载已完成。"""
+        """两个项目的详情 xls 和配套查询结果页都在盘上，才视为下载已完成。"""
         folder = self.scene_dir(data_date)
         D = _to_date(data_date).strftime('%Y%m%d')
         return all(
-            is_valid_download_file(os.path.join(folder, self._file_name(label, D)))
+            self._saved_summary(folder, label, D)
             for label, _, _, _, _ in _PROJECTS
         )
+
+    def is_download_complete(self, data_date):
+        """有 downloaded.flag 也要核对文件：制表同时依赖 xls 和查询结果页。"""
+        data_date = self._ensure_data_date(data_date)
+        return (super(Gn41Handler, self).is_download_complete(data_date)
+                and self._download_files_complete(data_date))
+
+    @staticmethod
+    def _summary_html_name(label, D):
+        return 'GN-41-查询结果-%s-%s.html' % (label, D)
+
+    def _saved_summary(self, folder, label, D):
+        """从已落盘的查询结果页恢复项目数量；xls 或查询页缺失、无效时返回 None。
+
+        重跑时用下载当时的数量，不重新查询：平台数据会变，新数量可能与旧 xls 行数不符。
+        """
+        html_path = os.path.join(folder, self._summary_html_name(label, D))
+        if not is_valid_download_file(os.path.join(folder, self._file_name(label, D))):
+            return None
+        if not os.path.isfile(html_path):
+            return None
+        with open(html_path, 'r', encoding='utf-8', errors='replace') as stream:
+            summary = _query_summary_from_html(stream.read(), label)
+        return None if _summary_error(summary, label) else summary
 
     def __init__(self, *args, **kwargs):
         super(Gn41Handler, self).__init__(*args, **kwargs)
@@ -436,6 +477,14 @@ class Gn41Handler(HandlerBase):
         for label, ptype, plevel, one_code, two_code in _PROJECTS:
             slog.info('209 开始处理项目：%s', label)
             target = os.path.join(folder, self._file_name(label, D))
+            saved = self._saved_summary(folder, label, D)
+            if saved:
+                self._project_summaries[label] = saved
+                slog.info('209 项目文件跳过：%s -> %s', label, target)
+                continue
+            # xls 与查询结果页必须是同一次取数；重新查询前先删旧 xls，避免新旧混用。
+            if os.path.isfile(target):
+                os.remove(target)
             result_form = dict(result_common)
             result_form.update({
                 'projectType': ptype, 'projectLevel': plevel,
@@ -463,9 +512,6 @@ class Gn41Handler(HandlerBase):
                 raise RuntimeError('%s /list 页面打开失败：%s' % (label, exc)) from exc
             summary = self._query_project_summary(result_form, label, folder, D)
             self._project_summaries[label] = summary
-            if is_valid_download_file(target):
-                slog.info('209 项目文件跳过：%s -> %s', label, target)
-                continue
             slog.info('209 %s 查询完成：total=%s，进入明细导出',
                         label, summary.get('total'))
             self._download_detail(form, target, label, summary=summary,
@@ -497,36 +543,15 @@ class Gn41Handler(HandlerBase):
             content = page_request('POST', _RESULT, form=form)
             html_text = _decode_page(content)
             html_path = self._save_debug_text(
-                folder, 'GN-41-查询结果-%s-%s.html' % (label, D), html_text)
+                folder, self._summary_html_name(label, D), html_text)
             summary = _query_summary_from_html(html_text, label)
         except Exception as exc:
             self._finish_request(request_record, response_file=html_path, error=exc)
             slog.error('209 %s /result 解析失败：%s\n%s',
                          label, exc, traceback.format_exc())
             raise RuntimeError('%s /result HTML 读取或解析失败：%s' % (label, exc)) from exc
-        if not summary:
-            error = '%s /result 返回 HTML 中没有可解析的结果表格' % label
-            self._finish_request(request_record, response_file=html_path, error=error)
-            raise RuntimeError('%s /result 返回 HTML 中没有可解析的结果表格' % label)
-
-        missing = [
-            output_name for _, output_name in _PROJECT_LABELS.get(label, ())
-            if summary.get('labels', {}).get(output_name) is None
-        ]
-        if summary.get('total') is None or missing:
-            detail = []
-            if summary.get('total') is None:
-                detail.append('合计滞留总量')
-            if missing:
-                detail.append('、'.join(missing))
-            error = '%s 查询结果表格缺少：%s' % (label, '、'.join(detail))
-            self._finish_request(request_record, response_file=html_path, error=error)
-            raise RuntimeError(error)
-        label_total = sum(summary['labels'][output_name] for _, output_name in _PROJECT_LABELS[label])
-        if summary['total'] != label_total:
-            error = (
-                '%s 查询结果中合计滞留总量与指定项目行数量不一致：合计=%d，项目行合计=%d' % (
-                    label, summary['total'], label_total))
+        error = _summary_error(summary, label)
+        if error:
             self._finish_request(request_record, response_file=html_path, error=error)
             raise RuntimeError(error)
         self._finish_request(
@@ -625,7 +650,9 @@ class Gn41Handler(HandlerBase):
                 raise FileNotFoundError('209 缺少%s原始导出文件：%s' % (label, raw_path))
             result_name = self._result_file_name(label, D)
             result_path = os.path.join(folder, result_name)
-            summary = self._project_summaries.get(label)
+            # 本次没走下载（重跑）时内存里没有数量，从落盘的查询结果页恢复
+            summary = (self._project_summaries.get(label)
+                       or self._saved_summary(folder, label, D))
             if not summary or summary.get('total') is None:
                 raise RuntimeError('%s 没有可用的查询结果汇总，无法生成报表' % label)
             stats = self._process_export(raw_path, result_path, label, summary)
@@ -688,6 +715,8 @@ class Gn41Handler(HandlerBase):
             header_row + 1, openpyxl.utils.get_column_letter(ws.max_column), ws.max_row)
         expected_total = summary.get('total')
         if expected_total is not None and data_row_no != expected_total:
+            # 留着这份 xls，重跑会一直跳过下载并在这里失败；删掉让下次重新取数
+            os.remove(raw_path)
             raise ValueError(
                 '%s 原始 xls 明细行数与 /result 合计不一致：xls=%d，HTML=%d' % (
                     label, data_row_no, expected_total))
