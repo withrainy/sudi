@@ -99,12 +99,16 @@ def _handler(config: IntranetConfig):
     return h
 
 
-def _clear_force_markers(folder: str) -> None:
+def _clear_force_outputs(folder: str) -> None:
+    """手工指定日期=重下重做重发：标记、原始表、结果表、查询结果页一起清掉。"""
     if not folder or not os.path.isdir(folder):
         return
-    for name in ("ready.flag", "processed.flag", "downloaded.flag"):
+    for name in os.listdir(folder):
         path = os.path.join(folder, name)
-        if os.path.isfile(path):
+        if os.path.isfile(path) and (
+                name in ("ready.flag", "processed.flag", "downloaded.flag")
+                or name.lower().endswith((".xls", ".xlsx"))
+                or name.startswith("GN-41-查询结果-")):
             os.remove(path)
     mail_dir = os.path.join(folder, ".mail_sent")
     if os.path.isdir(mail_dir):
@@ -116,7 +120,7 @@ def _run_one_day(config: IntranetConfig, data_date: str, *, logged_in: list[bool
     start_s, end_s = start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
     force = bool(config.data_dates)
     if force:
-        _clear_force_markers(scene_day_dir(config.work_dir, data_date))
+        _clear_force_outputs(scene_day_dir(config.work_dir, data_date))
     elif is_ready(config.work_dir, data_date):
         return {
             "ok": True,
@@ -130,19 +134,26 @@ def _run_one_day(config: IntranetConfig, data_date: str, *, logged_in: list[bool
         ensure_logged_in(config)
         logged_in[0] = True
     handler = _handler(config)
+    # 未就绪的重跑要重新制表：process() 见到 processed.flag 会跳过并清空正文信息
+    processed = os.path.join(scene_day_dir(config.work_dir, data_date), "processed.flag")
+    if os.path.isfile(processed):
+        os.remove(processed)
     try:
         if not handler.is_download_complete(data_date):
             status = handler.download(data_date)
             slog.info("GN-41 下载 friday=%s stat=%s～%s status=%s", data_date, start_s, end_s, status)
             handler.mark_download_complete(data_date)
         proc = handler.process(data_date)
-        handler.mark_ready(data_date)
         mail_status = "skipped"
         if config.send_mail:
             mail_status = handler.send_mail(data_date)
+        ok = mail_status != "failed"
+        if ok:
+            # 发信成功才算完成；失败时下次留空运行会补发，不重新下载
+            handler.mark_ready(data_date)
         return {
-            "ok": mail_status != "failed",
-            "code": "success" if mail_status != "failed" else "mail_error",
+            "ok": ok,
+            "code": "success" if ok else "mail_error",
             "message": "GN-41 完成 friday=%s stat=%s～%s mail=%s output=%s"
             % (data_date, start_s, end_s, mail_status, (proc or {}).get("output_path")),
             "start_date": start_s,
