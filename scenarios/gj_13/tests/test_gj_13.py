@@ -76,6 +76,96 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(_disk.report_path("d", "2026-12-05").endswith("周报2026-12-14.xlsx"))
 
 
+RESULT_HTML = """
+<form id="exportForm" action="/report-web/a/report/exportwholelimitnew/export">
+<input name="workSect" value="EMS,EYB"><input name="timeLimit" value="3,4">
+<input name="DWM" value="day"><input name="beginDate" value="20261219">
+<input name="endDate" value="20261225"><input name="weekbeginDate" value="20261221">
+<input name="weekendDate" value="20261227"><input name="monthbeginDate" value="202611">
+<input name="monthendDate" value="202611"><input name="TJ" value="1">
+<input name="transType" value="A"><input name="jiankongtype" value="0">
+<input name="tdtjfs" value="0"><input name="transClass" value="">
+<input name="tcType" value="1"><input name="isZr" value="0">
+<input name="productCode" value=""><input name="vipFlag" value="">
+</form>
+<table>
+<tr><th>汇总</th>
+<th><a href="javascript:onclickShowDetailDay('','','','','','AM,AU','','3','4','10','ALL')">10</a></th>
+<th><a href="javascript:onclickShowDetail('','','','','','AM,AU,AZ','','3','6','ALL')">6</a></th>
+<th><a href="javascript:onclickShowDetail('','','','','','AM,AU,AZ','','1','25034','ALL')">25034</a></th>
+<th><a href="javascript:onclickShowDetail('','','','','','AM,AU,AZ','','2','10302','ALL')">10302</a></th>
+</tr>
+</table>
+"""
+
+DETAIL_HTML = """
+<form id="searchForm" action="/report-web/a/report/exportwholelimitnew/detail">
+<input name="workSect" value="EMS,EYB"><input name="limitN" value="1">
+<input name="shuliang" value="25034">
+</form>
+<form id="exportForm" action="/report-web/a/report/exportwholelimitnew/exportDetail">
+<input name="limitN" value="1"><input name="pageNo" value="1">
+</form>
+"""
+
+
+class PageTests(unittest.TestCase):
+    def test_result_form_matches_query_codes_and_recorded_week(self):
+        form = _page.result_form(dt.date(2026, 12, 19), dt.date(2026, 12, 25),
+                                 dt.date(2026, 12, 28))
+        self.assertEqual(form["workSect"], "EMS,EYB")
+        self.assertEqual(form["timeLimit"], "3,4")
+        self.assertEqual(form["destCountryCode"],
+                         "AM,AU,AZ,BR,BY,CA,DE,ES,FR,GB,IT,JP,KG,KR,KZ,RU,US,UZ")
+        self.assertEqual(form["workSectName"], ["EMS", "EYB"])
+        self.assertEqual(form["timeLimitName"], ["3", "4"])
+        self.assertEqual(form["TJ"], "1")
+        self.assertEqual(
+            (form["beginDate"], form["endDate"], form["weekbeginDate"],
+             form["weekendDate"], form["monthbeginDate"], form["monthendDate"]),
+            ("20261219", "20261225", "20261221", "20261227", "202611", "202611"))
+
+    def test_first_delay_keeps_country_commas_and_skips_day_link(self):
+        count, call_args = _page.first_delay(RESULT_HTML)
+        self.assertEqual(count, 25034)
+        self.assertEqual(_page._args(call_args)[5], "AM,AU,AZ")
+        self.assertEqual(_page._args(call_args)[7], "1")
+
+    def test_detail_query_follows_result_page_script(self):
+        _, call_args = _page.first_delay(RESULT_HTML)
+        query = dict(_page.parse_qsl(_page.detail_query(RESULT_HTML, call_args),
+                                     keep_blank_values=True))
+        self.assertEqual(query["workSect"], "EMS,EYB")
+        self.assertEqual(query["timeLimit"], "3,4")
+        self.assertEqual(query["destCountryCode"], "AM,AU,AZ")
+        self.assertEqual(query["limitN"], "1")
+        self.assertEqual(query["shuliang"], "25034")
+        self.assertEqual(query["beginDate"], "20261219")
+        self.assertEqual(
+            [k for k, _ in _page.parse_qsl(_page.detail_query(RESULT_HTML, call_args),
+                                           keep_blank_values=True)],
+            ["productCode", "vipFlag", "userProvinceCode", "userCityCode",
+             "userCountyCode", "userOrgCode", "provinceCode", "cityCode", "orgCode",
+             "workSect", "destCountryCode", "destOrgCode", "destOrg", "timeLimit",
+             "DWM", "beginDate", "endDate", "weekbeginDate", "weekendDate",
+             "monthbeginDate", "monthendDate", "TJ", "ecommerceNo", "transType",
+             "newFlightNumber", "countyCode", "sender", "limitN", "shuliang",
+             "dataSource", "flightNumber", "tdtjfs", "jiankongtype", "transClass",
+             "tcType", "isZr"])
+
+    def test_export_request_reads_detail_forms(self):
+        action, fields = _page.export_request(
+            DETAIL_HTML, "https://example/report-web/a/report/exportwholelimitnew/detail?x=1")
+        self.assertTrue(action.endswith("/exportDetail"))
+        self.assertEqual(dict(fields)["workSect"], "EMS,EYB")
+        self.assertEqual(dict(fields)["pageNo"], "1")
+        self.assertEqual([v for k, v in fields if k == "limitN"], ["1"])
+        with self.assertRaisesRegex(ValueError, "没有导出表单"):
+            _page.export_request(
+                '<form id="searchForm" action="/report-web/a/report/exportwholelimitnew/detail"></form>',
+                "https://example/detail")
+
+
 class DetailTests(unittest.TestCase):
     def test_percentile(self):
         self.assertEqual(percentile90([]), NO_DATA)
