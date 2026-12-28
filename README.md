@@ -41,6 +41,72 @@ outcomes = run_intranet(IntranetConfig(
 - 登录成功后由壳通用 `logout(login_kinds)` 调 `quality_platform.logout`（头像 `//div[contains(@class,"avatar-wrapper")]` → `//span[text()="退出登录"]`）；场景结束前会先回服质主页面（报表直链页无菜单/头像），确保 logout 能点到。
 - 兼容旧版 `sudi_rpa` 内核（无 `errors.py` / 服质登录仍在 `logins.quality_platform`）；`runner` 加载场景失败会打出完整 traceback，并在下次调用重试失败模块。
 
+## FZ-101（抖音正向业务工单未解决明细；DEMAND=`FZ-101`）
+
+需求来源：`source_documents/-FZ101`。全流程分三段：
+
+1. **外网获取整理**（设计器应用 `抖音正向工单未解决明细提取`，入口 `extranet`）
+2. **内网平台匹配**（步骤码 `FZ-101-1` / 入口 `intranet`，复用现有服质内网壳，
+   不单独新建设计器应用，交付方式同 FZ-97）
+3. **外网发飞书**（设计器应用 `抖音正向工单未解决明细发送飞书` 扫描摆渡邮件并
+   调用场景 `run_ferry` / `ferry_feishu`；配置键 `FERRY_KEY`）
+
+### 外网获取整理
+
+- 飞书群 `抖音正向物流-邮政客服质量沟通群`：取**前一日发送**的最新版本看板
+  `邮政正向yyyyMMdd工单履约解决率明细.xlsx`（卡片「查看数据明细」静态链接）；
+- 置顶共享文档《邮政未解决明细》（wiki token 固定）：优先 Drive 导出任务，导出失败时
+  自动回退 Sheets API 读取包含目标日期的 `派送地址错误…` sheet；
+- 清洗生成两张结果表，文件名日期取表1第一个【工单完结时间】列（`X月X日`）：
+  - `抖音正向业务X月X日未解决工单明细（签收未收到&虚假签收）.xlsx`
+  - `抖音正向业务X月X日未解决工单明细（派送地址错误&催派送）.xlsx`
+- 落盘：`{基础文件夹路径}/FZ-101/{数据日期}/`，原始表与结果表平铺；两张结果表齐后写
+  `ready.flag`。单表下载/校验失败重试 **3 次**。
+- 自动（`数据日期` 留空）：取运行日前一日群消息；无历史只跑当次；有历史在近 10 日补
+  未处理的消息日（群里本来没有看板文件的日期静默跳过并记台账）。手工 `数据日期` 强制重做。
+- 飞书凭据：`{配置路径}/feishu_config.json` 的键 `FZ101抖音正向工单未解决明细RPA`
+  （`app_id` / `app_secret` / `chat_id` / `群聊名`；`chat_id` 留空时用群 ID 兜底）。
+- 结果发送：流程参数 `邮箱账号`（即发件邮箱）/`邮箱密码`（外网 `mail.ems.com.cn`），
+  发给 `目标邮箱`（留空默认发给 `邮箱账号` 自己，方便内网同一收件箱取件）；
+  主题 `[FZ-101][RESULT][数据日期]`，附件为两张结果表；
+  成功后写 `.intranet_mail_done.json`，自动补发已完成但未发邮件的数据日。
+  外网发信配置在场景内固定为 `mail.ems.com.cn` **SMTP 465 SSL / IMAP 993 SSL**，
+  不依赖旧内核 `build_mail` 的默认值（旧内核可能把 SMTP 端口误配成 993）。
+
+### 内网平台匹配（步骤码 `FZ-101-1`）
+
+- 流程参数：`基础文件夹路径`、`数据日期`（留空自动扫描收件邮箱未处理邮件）、
+  `登录信息`（服质平台，服务调度/智能判责）、`收件邮箱`（IMAP，收结果邮件）、
+  `发件邮箱`（内网 SMTP，默认 `10.3.15.204:25`）、`目标邮箱`（外网收件邮箱）。
+- 从收件邮箱取 `[FZ-101][RESULT][日期]` 邮件附件 → 输入放 `input/`；
+  按平台指定模板 `邮件号/抖音工单号` 生成上传模板 → 调平台接口
+  `douyinMailQuery/uploadFile` 上传 → 轮询 `customQuery/getTaskUrlList` →
+  下载 `customQuery/download/{id}`（嵌套 zip）→ 解出 xlsx；
+- 合并：把平台返回的 `收寄省/收寄市/收寄区/收寄网点机构/收寄网点机构机构编码`
+  追加到原结果表（保留原列与原格式，按 邮件号+工单号 匹配），输出同名结果表到日期目录；
+- 最终邮件：主题 `[FZ-101][未解决明细][日期~日期][FEISHU]`，正文固定话术
+  （`[FERRY_META]` 包裹），附件两张最终结果表；成功后写 `.ferry_done.json`。
+- 浏览器：壳 `OpenBrowser` 打开；登录由 `platforms.quality_platform.login` 完成；
+  执行结束壳按 `login_kinds` 调通用 `logout`（头像 `//div[contains(@class,"avatar-wrapper")]`
+  → `//span[text()="退出登录"]`）。
+
+### 外网发飞书
+
+- 设计器应用 `抖音正向工单未解决明细发送飞书`：参数 `基础文件夹路径`、`邮箱账号`、
+  `邮箱密码`、`配置路径`、`扫描上限`；场景入口 `run_ferry(params)` 只用
+  `demand_allow={"FZ-101"}` 扫描外网邮箱的摆渡邮件（不处理同机其它需求），
+  再调 `ferry_feishu` 发送正文话术 + 两张最终结果文件到配置群。
+- 旧版 `sudi_rpa`（如 0.1.1）的 `extranet_pipeline.process_mailbox` 没有 `params`
+  参数且不调用场景 `ferry_feishu`：`run_ferry` 会自动回退到场景内兼容扫描
+  （底层邮件/幂等/飞书 API），只处理 FZ-101 的 `[FEISHU]` 摆渡邮件。
+- 场景导出 `ferry_feishu`、`FERRY_KEY = "FZ101抖音正向工单未解决明细下发RPA"`、
+  `FERRY_MAIL_EARLIEST = "2026-12-28"`；也可使用通用组件 `外网邮箱内容发送飞书`
+  （扫描邮箱主题按 `FZ-101` 路由，但会处理所有已启用需求）。
+- 本机 `feishu_config.json` 需要为该键配置 `app_id` / `app_secret` / `chat_id`（全国业务对接群）/
+  `群聊名`；未配置 `chat_id` 时该场景不会被邮箱管线启用（避免发错群）。
+- 场景入口：`sudi_rpa.scenarios.fz_101`（`config_for_entry("extranet", params)` +
+  `run_extranet(config)`；内网 `config_for_entry("intranet", params)` + `run_intranet(config)`）。
+
 ## 新一代寄递（platforms/xinyidai）
 
 登录/同源下载与服质分离（`SERVER_BASE=https://10.4.188.1`）。内网一步场景（下载+制表+直发邮件）共用壳步骤码=`DEMAND`，落盘 `{基础路径}/{DEMAND}/{数据日}/`，模板随包 `scenarios/<slug>/templates/template_{DEMAND}.xlsx`；收件人只来自流程参数「目标邮箱」。
