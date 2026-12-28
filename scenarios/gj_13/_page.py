@@ -3,27 +3,29 @@
 
 1. 打开报表页，建立 report-web 会话；
 2. POST /result 查询，从汇总行第一个「延误量」的链接读出明细参数；
-3. GET /detail 打开明细页，读出页内查询表单和导出表单；
-4. POST 导出表单，取回邮件明细 CSV。
+3. GET /detail 打开明细页，读出 exportForm；
+4. POST /exportDetailOss，按返回的 OSS 链接下载邮件明细 CSV。
 
-接口路径、表单字段和明细链接格式依据 2026-12-28 的 12-GJ 录制（同一报表）；
-明细页本身没有录到，字段以页面实际返回为准，缺字段直接报错。
+查询、明细链接和导出字段依据 2026-12-28 的 13-GJ 录制。明细页表单
+action 仍写着 /export，但「导出」按钮实际提交 /exportDetailOss。
 """
 from __future__ import annotations
 
 import base64
 import datetime as dt
 import html
+import json
 import os
 import re
 import time
+import urllib.request
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
+from urllib.parse import urlencode
 
 from sudi_rpa import logger as slog
 from sudi_rpa.platforms.xinyidai.const import SERVER_BASE
-from sudi_rpa.platforms.xinyidai.download import page_request, save_file
+from sudi_rpa.platforms.xinyidai.download import page_request
 from sudi_rpa.scenarios.gj_13._const import COUNTRIES, DEMAND, QUERY_CODES
 from sudi_rpa.scenarios.gj_13._detail import iter_csv
 
@@ -31,10 +33,16 @@ REPORT = "/report-web/a/report/exportwholelimitnew"
 LIST_PATH = REPORT + "/list"
 RESULT_PATH = REPORT + "/result"
 DETAIL_PATH = REPORT + "/detail"
+EXPORT_OSS_PATH = REPORT + "/exportDetailOss"
 MAX_RETRIES = 3
 QUERY_TIMEOUT = 300
 DETAIL_TIMEOUT = 300
 EXPORT_TIMEOUT = 900
+OSS_TIMEOUT = 900
+_AJAX_HEADERS = {
+    "X-Requested-With": "XMLHttpRequest",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+}
 
 # 国家代码 → 名称，来自录制中 listcountrykhl 的返回
 COUNTRY_NAMES = {
@@ -205,28 +213,50 @@ def detail_query(result_html: str, call_args: str) -> str:
     return urlencode(pairs)
 
 
-def _is_export_form(key: str, form: dict[str, Any]) -> bool:
-    """报表路径本身带 exportwholelimitnew，不能只看 action 里有没有 export。"""
-    if "export" in (key or "").lower():
-        return True
-    last = urlsplit(form["action"]).path.rstrip("/").rsplit("/", 1)[-1].lower()
-    return last.startswith("export") and last != "exportwholelimitnew"
-
-
-def export_request(detail_html: str, detail_url: str) -> tuple[str, list[tuple[str, str]]]:
-    """明细页的导出地址和字段：查询表单字段 + 导出表单字段（同名时导出表单优先）。"""
-    forms = _forms(detail_html)
-    export = next((f for key, f in forms.items() if _is_export_form(key, f)), None)
-    if export is None:
+def export_fields(detail_html: str) -> list[tuple[str, str]]:
+    """明细页 exportForm 的字段。表单 action 是 /export，实际导出地址以页面脚本为准。"""
+    form = _forms(detail_html).get("exportForm")
+    if not form:
         raise ValueError("GJ-13 明细页没有导出表单")
-    search = next((f for key, f in forms.items()
-                   if f is not export and ("searchForm" in key or
-                                           urlsplit(f["action"]).path.rstrip("/").endswith("/detail"))),
-                  None)
-    fields = list(search["fields"]) if search else parse_qsl(urlsplit(detail_url).query)
-    names = {k for k, _ in export["fields"]}
-    fields = [(k, v) for k, v in fields if k not in names] + list(export["fields"])
-    return urljoin(detail_url, export["action"]), fields
+    fields = list(form["fields"])
+    values = dict(fields)
+    missing = [k for k in ("workSect", "timeLimit", "beginDate", "endDate",
+                           "limitN", "shuliang", "isAll") if k not in values]
+    if missing:
+        raise ValueError("GJ-13 明细页导出表单缺少字段 %s" % missing)
+    return fields
+
+
+def oss_url(payload_text: str) -> str:
+    """exportDetailOss 返回 JSON：status=success，message 为 CSV 直链。"""
+    try:
+        payload = json.loads(payload_text)
+    except ValueError as exc:
+        raise ValueError("GJ-13 明细导出返回不是 JSON：%s" % payload_text[:120]) from exc
+    if not isinstance(payload, dict) or str(payload.get("status") or "").lower() != "success":
+        raise ValueError("GJ-13 明细导出失败：%s" % payload)
+    url = str(payload.get("message") or "").strip()
+    if not url.startswith("http"):
+        raise ValueError("GJ-13 明细导出未返回有效下载链接：%r" % payload)
+    return url
+
+
+def _download_oss(url: str, dest: str) -> None:
+    """OSS 直链按块落盘。明细可达数十万行，不能经页面 fetch 再 base64 拉回。"""
+    partial = dest + ".part"
+    req = urllib.request.Request(url, headers={"User-Agent": "sudi_rpa/GJ-13"})
+    try:
+        with urllib.request.urlopen(req, timeout=OSS_TIMEOUT) as resp, open(partial, "wb") as out:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+        os.replace(partial, dest)
+    except Exception:
+        if os.path.isfile(partial):
+            os.remove(partial)
+        raise
 
 
 def _check_csv(path: str) -> None:
@@ -248,12 +278,13 @@ def _download_once(path: str, start: dt.date, end: dt.date) -> int:
     query = detail_query(result_html, call_args)
     detail_html = _text(page_request("GET", DETAIL_PATH + "?" + query,
                                      fetch_timeout=DETAIL_TIMEOUT))
-    action, fields = export_request(detail_html, SERVER_BASE + DETAIL_PATH + "?" + query)
-    slog.info("GJ-13 明细 %d 件，导出 %s", count, urlsplit(action).path)
-    data = page_request("POST", action, form=_multi(fields), fetch_timeout=EXPORT_TIMEOUT)
+    fields = export_fields(detail_html)
+    slog.info("GJ-13 明细 %d 件，导出 %s", count, EXPORT_OSS_PATH)
+    payload = _text(page_request("POST", EXPORT_OSS_PATH, form=_multi(fields),
+                                 headers=_AJAX_HEADERS, fetch_timeout=EXPORT_TIMEOUT))
     temp = path + ".part.csv"
     try:
-        save_file(temp, data)
+        _download_oss(oss_url(payload), temp)
         _check_csv(temp)
         os.replace(temp, path)
     finally:

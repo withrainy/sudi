@@ -8,6 +8,7 @@ import re
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qsl
 
 import openpyxl
 from openpyxl.utils import column_index_from_string as col_no
@@ -99,13 +100,18 @@ RESULT_HTML = """
 """
 
 DETAIL_HTML = """
-<form id="searchForm" action="/report-web/a/report/exportwholelimitnew/detail">
-<input name="workSect" value="EMS,EYB"><input name="limitN" value="1">
-<input name="shuliang" value="25034">
+<form id="exportForm" method="post" action="/report-web/a/report/exportwholelimitnew/export">
+<input name="workSect" value="EMS,EYB"><input name="timeLimit" value="3,4">
+<input name="beginDate" value="20261212"><input name="endDate" value="20261218">
+<input name="isAll" value="2"><input name="limitN" value="1">
+<input name="shuliang" value="600749">
 </form>
-<form id="exportForm" action="/report-web/a/report/exportwholelimitnew/exportDetail">
-<input name="limitN" value="1"><input name="pageNo" value="1">
-</form>
+<script>
+function exportdata(){
+  $.ajax({url:'/report-web/a/report/exportwholelimitnew/exportDetailOss',
+          data:$('#exportForm').serialize(), dataType:'json', type:'POST'});
+}
+</script>
 """
 
 
@@ -133,8 +139,8 @@ class PageTests(unittest.TestCase):
 
     def test_detail_query_follows_result_page_script(self):
         _, call_args = _page.first_delay(RESULT_HTML)
-        query = dict(_page.parse_qsl(_page.detail_query(RESULT_HTML, call_args),
-                                     keep_blank_values=True))
+        query = dict(parse_qsl(_page.detail_query(RESULT_HTML, call_args),
+                               keep_blank_values=True))
         self.assertEqual(query["workSect"], "EMS,EYB")
         self.assertEqual(query["timeLimit"], "3,4")
         self.assertEqual(query["destCountryCode"], "AM,AU,AZ")
@@ -142,8 +148,8 @@ class PageTests(unittest.TestCase):
         self.assertEqual(query["shuliang"], "25034")
         self.assertEqual(query["beginDate"], "20261219")
         self.assertEqual(
-            [k for k, _ in _page.parse_qsl(_page.detail_query(RESULT_HTML, call_args),
-                                           keep_blank_values=True)],
+            [k for k, _ in parse_qsl(_page.detail_query(RESULT_HTML, call_args),
+                                     keep_blank_values=True)],
             ["productCode", "vipFlag", "userProvinceCode", "userCityCode",
              "userCountyCode", "userOrgCode", "provinceCode", "cityCode", "orgCode",
              "workSect", "destCountryCode", "destOrgCode", "destOrg", "timeLimit",
@@ -153,17 +159,24 @@ class PageTests(unittest.TestCase):
              "dataSource", "flightNumber", "tdtjfs", "jiankongtype", "transClass",
              "tcType", "isZr"])
 
-    def test_export_request_reads_detail_forms(self):
-        action, fields = _page.export_request(
-            DETAIL_HTML, "https://example/report-web/a/report/exportwholelimitnew/detail?x=1")
-        self.assertTrue(action.endswith("/exportDetail"))
-        self.assertEqual(dict(fields)["workSect"], "EMS,EYB")
-        self.assertEqual(dict(fields)["pageNo"], "1")
-        self.assertEqual([v for k, v in fields if k == "limitN"], ["1"])
+    def test_export_fields_follow_detail_form_not_form_action(self):
+        fields = dict(_page.export_fields(DETAIL_HTML))
+        self.assertEqual(fields["workSect"], "EMS,EYB")
+        self.assertEqual(fields["isAll"], "2")
+        self.assertEqual(fields["limitN"], "1")
+        self.assertEqual(fields["shuliang"], "600749")
+        self.assertEqual(_page.EXPORT_OSS_PATH,
+                         "/report-web/a/report/exportwholelimitnew/exportDetailOss")
         with self.assertRaisesRegex(ValueError, "没有导出表单"):
-            _page.export_request(
-                '<form id="searchForm" action="/report-web/a/report/exportwholelimitnew/detail"></form>',
-                "https://example/detail")
+            _page.export_fields(
+                '<form id="searchForm" action="/report-web/a/report/exportwholelimitnew/detail"></form>')
+
+    def test_oss_url_reads_success_json(self):
+        self.assertEqual(
+            _page.oss_url('{"message":"http://oss.example/detail.csv","status":"success"}'),
+            "http://oss.example/detail.csv")
+        with self.assertRaisesRegex(ValueError, "明细导出失败"):
+            _page.oss_url('{"message":"busy","status":"fail"}')
 
 
 class DetailTests(unittest.TestCase):
