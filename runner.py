@@ -219,6 +219,8 @@ def detect_login_kind_from_url(url: str) -> str:
         return "xinyidai"
     if host == "10.5.166.250":
         return "quality_platform"
+    if host in ("10.4.233.215", "10.2.194.235", "10.3.51.209"):
+        return "ems_postage"
     return ""
 
 
@@ -249,6 +251,10 @@ def _logout_handler(login_kind: str):
         return _logout
     if kind == "quality_platform":
         from sudi_rpa.platforms.quality_platform.login import logout as _logout
+
+        return _logout
+    if kind == "ems_postage":
+        from sudi_rpa.platforms.ems_postage.login import logout as _logout
 
         return _logout
     return None
