@@ -83,8 +83,13 @@ _DOWNLOADED_MIX_RAW = _NET_DIR / "混合收寄报表导出.xlsx"
 _DOWNLOADED_SHOULD_RAW = (
     _NET_DIR / "应集必集情况月报考核统计20261223T080116995Z.xls"
 )
+_FEEDBACK_DIR = _SOURCE_DIR / "【混合收寄和集包完成情况通报和考核 2026-12-24】"
+_FEEDBACK_MIX_RAW = _FEEDBACK_DIR / "混合收寄统计表_20261224省.xlsx"
+_FEEDBACK_SHOULD_RAW = _FEEDBACK_DIR / "应集必集情况月报考核统计_20261224省.xls"
+_FEEDBACK_RESULT = _FEEDBACK_DIR / "混合收寄和集包率计算1224.xlsx"
 _DATA_DATE = "2026-12-12"
 _CUR_DATE = "2026-12-23"
+_FEEDBACK_DATE = "2026-12-24"
 
 
 @contextmanager
@@ -550,7 +555,8 @@ class TestResultAgainstReference(unittest.TestCase):
             if item.should_assess == 0.0:
                 self.assertIsNotNone(item.should_reward)
                 row = self.should.provinces[item.name]
-                base = row.should_volume * (1.0 - item.should_target)
+                base = row.done_volume - row.should_volume * item.should_target
+                self.assertGreater(base, 0)
                 total_base += base
             else:
                 self.assertIsNone(item.should_reward)
@@ -567,7 +573,7 @@ class TestResultAgainstReference(unittest.TestCase):
             if item.should_reward is not None
         )
         row = self.should.provinces[sample.name]
-        base = row.should_volume * (1.0 - sample.should_target)
+        base = row.done_volume - row.should_volume * sample.should_target
         expected = (
             self.result.national.should_assess
             * 0.5
@@ -686,6 +692,120 @@ class TestCurrentRecordedData(unittest.TestCase):
         self.assertIn(mix_raw_file_name(_CUR_DATE), body)
         self.assertIn(should_raw_file_name(_CUR_DATE), body)
         self.assertEqual(handler.process_result, {"output_path": None, "messages": {}})
+
+
+class TestShouldRewardFeedback1224(unittest.TestCase):
+    """2026-12-24 客户反馈：应集必集奖励应按超目标业务量占比分配。"""
+
+    def test_guangdong_reward_matches_customer_feedback(self):
+        # 用客户反馈中的 12-24 原始数据重算（旧参考结果里的 N 列为错误口径）。
+        mix = read_mix_table(str(_FEEDBACK_MIX_RAW))
+        should = read_should_table(str(_FEEDBACK_SHOULD_RAW))
+        result = compute_result(mix, should)
+        self.assertAlmostEqual(result.national.should_assess, 614.1)
+
+        gd_row = should.provinces["广东"]
+        self.assertEqual(gd_row.should_volume, 125289535.0)
+        self.assertEqual(gd_row.done_volume, 121996759.0)
+        gd = next(
+            item for item in result.provinces if item.name == "广东"
+        )
+        self.assertAlmostEqual(gd.should_rate, 0.9737)
+        self.assertEqual(gd.should_target, 0.96)
+        self.assertEqual(gd.should_assess, 0.0)
+        surplus = gd_row.done_volume - gd_row.should_volume * 0.96
+        self.assertAlmostEqual(surplus, 1718805.4)
+
+        eligible = [
+            item
+            for item in result.provinces
+            if item.should_assess == 0.0
+        ]
+        self.assertEqual(
+            {item.name for item in eligible},
+            {"北京", "江苏", "安徽", "广东", "陕西"},
+        )
+        total_surplus = sum(
+            should.provinces[item.name].done_volume
+            - should.provinces[item.name].should_volume
+            * item.should_target
+            for item in eligible
+        )
+        self.assertAlmostEqual(total_surplus, 2763237.5, places=5)
+        share = surplus / total_surplus
+        self.assertAlmostEqual(share, 0.6220259388, places=8)
+        self.assertAlmostEqual(
+            gd.should_reward,
+            result.national.should_assess * 0.5 * share,
+            places=8,
+        )
+        self.assertAlmostEqual(gd.should_reward, 190.9930645, places=4)
+        # 旧口径 87.85 是错误的，不能再出现
+        self.assertGreater(gd.should_reward, 150)
+        self.assertAlmostEqual(
+            sum(item.should_reward or 0 for item in eligible),
+            result.national.should_assess / 2.0,
+            places=8,
+        )
+
+    def test_feedback_raw_data_keeps_mixed_rewards_and_other_columns(self):
+        mix = read_mix_table(str(_FEEDBACK_MIX_RAW))
+        should = read_should_table(str(_FEEDBACK_SHOULD_RAW))
+        result = compute_result(mix, should)
+        ref_wb = openpyxl.load_workbook(_FEEDBACK_RESULT, data_only=True)
+        ws = ref_wb.active
+        try:
+            for index, item in enumerate(result.provinces):
+                row = 5 + index
+                self.assertEqual(item.name, ws.cell(row, 1).value)
+                self.assertAlmostEqual(
+                    item.mix_rate, ws.cell(row, 2).value
+                )
+                self.assertAlmostEqual(
+                    item.mix_assess, ws.cell(row, 5).value, places=8
+                )
+                self.assertAlmostEqual(
+                    item.should_rate, ws.cell(row, 7).value
+                )
+                self.assertAlmostEqual(
+                    item.should_assess, ws.cell(row, 10).value, places=8
+                )
+                ref_mix_reward = ws.cell(row, 13).value
+                if ref_mix_reward is None:
+                    self.assertIsNone(item.mix_reward)
+                else:
+                    self.assertAlmostEqual(
+                        item.mix_reward, ref_mix_reward, places=8
+                    )
+        finally:
+            ref_wb.close()
+
+    def test_built_workbook_writes_corrected_should_reward(self):
+        with _temp_dir() as folder:
+            day_dir = scene_day_dir(folder, _FEEDBACK_DATE)
+            os.makedirs(day_dir, exist_ok=True)
+            shutil.copyfile(
+                str(_FEEDBACK_MIX_RAW),
+                mix_raw_path(day_dir, _FEEDBACK_DATE),
+            )
+            shutil.copyfile(
+                str(_FEEDBACK_SHOULD_RAW),
+                should_raw_path(day_dir, _FEEDBACK_DATE),
+            )
+            output = build_result_workbook(day_dir, _FEEDBACK_DATE)
+            wb = openpyxl.load_workbook(output, data_only=False)
+            try:
+                ws = wb.active
+                row = next(
+                    r
+                    for r in range(4, 36)
+                    if ws.cell(r, 1).value == "广东"
+                )
+                self.assertAlmostEqual(
+                    ws.cell(row, 14).value, 190.9930645, places=4
+                )
+            finally:
+                wb.close()
 
 
 class TestIgnoreWarningMail(unittest.TestCase):

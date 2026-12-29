@@ -12,7 +12,8 @@
   * 差距 / 占全国比重保留公式，方便业务老师修改目标值；
   * 奖励金额只对模拟考核为 0.0 的省份计算：
       - 混合收寄：基数 = 混合业务量 − 总收寄量 × 目标值；
-      - 应集必集：基数 = 应集邮件量 − 应集邮件量 × 目标值；
+      - 应集必集：超目标业务量 = 已集邮件量 − 应集邮件量 × 目标值
+        （2026-12-24 客户反馈口径）；
       各省基数求和后按占比分配全国模拟考核金额（应集必集为全国金额的一半）；
   * 各列数值保留一位小数，不给数值单元格标红/标绿（静态表头样式除外）。
 """
@@ -455,9 +456,10 @@ def compute_result(mix: MixTable, should: ShouldTable) -> AssessResult:
     should_bases: dict[str, float] = {}
     for name in eligible_should:
         row = should.provinces[name]
-        # 需求口径：应集邮件量 − 应集邮件量 × 应集必集目标值
+        # 2026-12-24 客户反馈口径：超目标业务量 =
+        # 已集邮件量 − 应集邮件量 × 应集必集目标值
         should_bases[name] = max(
-            0.0, row.should_volume * (1.0 - SHOULD_TARGETS[name])
+            0.0, row.done_volume - row.should_volume * SHOULD_TARGETS[name]
         )
     mix_base_sum = sum(mix_bases.values())
     should_base_sum = sum(should_bases.values())
