@@ -545,6 +545,17 @@ class FZ101FerryRunTests(unittest.TestCase):
         self.assertEqual(outcomes[0]["code"], "config_error")
         self.assertIn("邮箱账号为空", outcomes[0]["message"])
 
+    def test_ferry_parse_iso_and_rfc_dates(self):
+        from sudi_rpa.scenarios.fz_101._ferry import _parse_mail_day
+
+        self.assertEqual(
+            _parse_mail_day("2026-12-28").isoformat(), "2026-12-28"
+        )
+        self.assertEqual(
+            _parse_mail_day("Mon, 28 Dec 2026 10:00:00 +0800").isoformat(),
+            "2026-12-28",
+        )
+
     def test_run_ferry_limits_pipeline_to_fz101(self):
         captured = {}
 

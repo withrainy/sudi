@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -32,6 +33,8 @@ from sudi_rpa.scenarios.fz_101._disk import (
 )
 from sudi_rpa.scenarios.fz_101._extranet import run_extranet
 from sudi_rpa.scenarios.fz_101._feishu import (
+    FeishuClient,
+    FeishuError,
     extract_table1_candidates,
     fetch_sheet_workbook_by_date,
     select_table1_candidate,
@@ -508,6 +511,129 @@ class FZ101PlanAndRunTests(unittest.TestCase):
             outcomes = run_extranet(config)
         self.assertTrue(outcomes[0]["ok"], outcomes[0])
         self.assertEqual(client.downloads, 3)
+
+    def test_table1_failure_message_has_date_and_file(self):
+        class FailingClient:
+            def list_chat_messages(self, chat_id, page_size=50, max_pages=6):
+                return [
+                    _interactive_message(
+                        "m1",
+                        _ms("2026-12-27", 23, 48),
+                        "https://lf3-static.bytednsdoc.com/obj/x/邮政正向20261221工单履约解决率明细.xlsx",
+                        "table1",
+                    )
+                ]
+
+            def download_url(self, url, save_path):
+                raise FeishuError("下载看板文件失败：HTTP 403")
+
+        config = self._config(retries=1)
+        with mock.patch(
+            "sudi_rpa.scenarios.fz_101._extranet._build_client",
+            return_value=(FailingClient(), "oc_test", {}),
+        ):
+            outcomes = run_extranet(config)
+        self.assertEqual(len(outcomes), 1)
+        self.assertFalse(outcomes[0]["ok"])
+        message = outcomes[0]["message"]
+        self.assertIn("表1", message)
+        self.assertIn("message_date=2026-12-27", message)
+        self.assertIn("file=邮政正向20261221工单履约解决率明细.xlsx", message)
+        self.assertIn("HTTP 403", message)
+
+
+class FZ101DownloadTests(unittest.TestCase):
+    class FakeResponse:
+        def __init__(self, status=200, body=b"", headers=None):
+            self.status_code = status
+            self._body = body
+            self.headers = headers or {}
+            self._raw = io.BytesIO(body)
+            self.closed = False
+
+        @property
+        def raw(self):
+            return self._raw
+
+        def iter_content(self, chunk_size=65536):
+            for index in range(0, len(self._body), chunk_size):
+                yield self._body[index:index + chunk_size]
+
+        def close(self):
+            self.closed = True
+
+    class FakeSession:
+        def __init__(self, responses):
+            self.responses = list(responses)
+            self.calls = []
+
+        def get(self, url, **kwargs):
+            self.calls.append((url, kwargs))
+            response = self.responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+    def _client(self, responses):
+        client = FeishuClient(
+            "app", "secret", session=self.FakeSession(responses)
+        )
+        client._token = "tok"
+        return client
+
+    def _download(self, client):
+        folder = _new_temp_dir("fz101_download_")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "file.xlsx")
+        url = (
+            "https://lf3-static.bytednsdoc.com/obj/eden-cn/plmbznuhd/"
+            "邮政正向20261221工单履约解决率明细.xlsx"
+        )
+        return url, path
+
+    def test_download_url_anonymous_first_with_browser_headers(self):
+        session = self.FakeSession([self.FakeResponse(200, b"xlsx-bytes")])
+        client = FeishuClient("app", "secret", session=session)
+        client._token = "tok"
+        url, path = self._download(client)
+        client.download_url(url, path)
+        self.assertEqual(session.calls[0][1]["headers"].get("Authorization"), None)
+        self.assertIn("Mozilla", session.calls[0][1]["headers"]["User-Agent"])
+        self.assertEqual(session.calls[0][1]["headers"]["Referer"], "https://www.feishu.cn/")
+        with open(path, "rb") as stream:
+            self.assertEqual(stream.read(), b"xlsx-bytes")
+
+    def test_download_url_retries_with_auth_on_403(self):
+        session = self.FakeSession([
+            self.FakeResponse(403, b"forbidden"),
+            self.FakeResponse(200, b"xlsx-bytes"),
+        ])
+        client = FeishuClient("app", "secret", session=session)
+        client._token = "tok"
+        url, path = self._download(client)
+        client.download_url(url, path)
+        self.assertEqual(len(session.calls), 2)
+        self.assertEqual(
+            session.calls[1][1]["headers"].get("Authorization"), "Bearer tok"
+        )
+        self.assertTrue(os.path.isfile(path))
+
+    def test_download_url_403_reports_url_and_body(self):
+        session = self.FakeSession([
+            self.FakeResponse(403, b"blocked by proxy", {"Server": "proxy"}),
+            self.FakeResponse(403, b"blocked by proxy", {"Server": "proxy"}),
+        ])
+        client = FeishuClient("app", "secret", session=session)
+        client._token = "tok"
+        url, path = self._download(client)
+        with self.assertRaises(FeishuError) as ctx:
+            client.download_url(url, path)
+        message = str(ctx.exception)
+        self.assertIn("HTTP 403", message)
+        self.assertIn("host=lf3-static.bytednsdoc.com", message)
+        self.assertIn("file=邮政正向20261221工单履约解决率明细.xlsx", message)
+        self.assertIn("body=blocked by proxy", message)
+        self.assertIn("Server=proxy", message)
 
 
 if __name__ == "__main__":

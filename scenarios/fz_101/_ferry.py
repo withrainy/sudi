@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 import traceback
 from typing import Any, Mapping, Sequence
@@ -93,6 +94,12 @@ def _parse_mail_day(raw: Any) -> Any:
         return None
     if len(text) >= 2 and text[0] == text[-1] == '"':
         text = text[1:-1]
+    # FERRY_MAIL_EARLIEST 是 ISO 日期（yyyy-MM-dd），邮件头是 RFC 日期
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        try:
+            return dt.date.fromisoformat(text[:10])
+        except ValueError:
+            pass
     try:
         return parsedate_to_datetime(text).date()
     except (TypeError, ValueError, IndexError, OverflowError):

@@ -15,6 +15,7 @@ import os
 import time
 import traceback
 from typing import Any, Mapping
+from urllib.parse import urlparse
 
 from sudi_rpa import logger as slog
 from sudi_rpa.result import run_guard
@@ -87,6 +88,14 @@ def _remove(path: str) -> None:
             os.remove(path)
     except OSError:
         pass
+
+
+def _url_brief(url: str) -> str:
+    try:
+        parsed = urlparse(str(url or ""))
+        return "%s://%s%s" % (parsed.scheme, parsed.netloc, parsed.path)
+    except Exception:
+        return str(url or "")[:200]
 
 
 def _build_client(config: ExtranetConfig) -> tuple[FeishuClient, str, Mapping[str, Any]]:
@@ -180,7 +189,29 @@ def _process_entry(
         }
 
     file_date_hint = str(candidate.get("file_date") or "")
+    entry_label = " ".join(
+        part
+        for part in (
+            ("message_date=%s" % message_date) if message_date else "",
+            ("data_date=%s" % manual_data_date) if manual_data_date else "",
+            ("file_date=%s" % file_date_hint) if file_date_hint else "",
+            ("file=%s" % candidate.get("file_name"))
+            if candidate.get("file_name")
+            else "",
+        )
+        if part
+    ) or "data_date=?"
+    slog.info(
+        "FZ-101 待下载表1 %s url=%s",
+        entry_label,
+        _url_brief(str(candidate.get("url") or "")),
+    )
     if not manual and file_date_hint and is_ready(work_root, file_date_hint):
+        slog.info(
+            "FZ-101 %s 结果已存在，跳过 message_date=%s",
+            file_date_hint,
+            message_date,
+        )
         record_processed_day(
             work_root,
             message_date,
@@ -218,10 +249,12 @@ def _process_entry(
             break
         except Exception as exc:
             errors1.append(
-                "表1第%d次失败：%s: %s" % (attempt, type(exc).__name__, exc)
+                "表1 %s 第%d次失败：%s: %s"
+                % (entry_label, attempt, type(exc).__name__, exc)
             )
             slog.warning(
-                "FZ-101 表1下载/校验失败（第%s/%s次）：%s",
+                "FZ-101 表1下载/校验失败 %s（第%s/%s次）：%s",
+                entry_label,
                 attempt,
                 attempts,
                 exc,
@@ -235,12 +268,19 @@ def _process_entry(
         return {
             "ok": False,
             "code": "download_error",
-            "message": "FZ-101 表1下载失败（已重试 %s 次）：%s"
-            % (attempts, errors1[-1] if errors1 else ""),
+            "message": "FZ-101 表1下载失败（%s，已重试 %s 次）：%s"
+            % (entry_label, attempts, errors1[-1] if errors1 else ""),
             **_outcome_base(work_dir=work_root, errors=errors1),
         }
 
     data_date = str(table1_result["data_date"])
+    slog.info(
+        "FZ-101 表1下载完成 data_date=%s file=%s 结果行数=%s 原始行数=%s",
+        data_date,
+        candidate.get("file_name"),
+        table1_result.get("row_count"),
+        table1_result.get("total"),
+    )
     if not manual and is_ready(work_root, data_date):
         _remove(tmp_table1)
         record_processed_day(
@@ -265,6 +305,12 @@ def _process_entry(
     replace_file(tmp_table1, raw1_final)
     tmp_table2 = os.path.join(folder, ".tmp_table2.xlsx")
     _remove(tmp_table2)
+    slog.info(
+        "FZ-101 开始处理表2 data_date=%s file=%s wiki_token=%s",
+        data_date,
+        raw_table2_name(),
+        TABLE2_WIKI_TOKEN,
+    )
 
     # ---------------------- 表2：共享文档下载 + 清洗 ----------------------
     errors2: list[str] = []
@@ -288,7 +334,9 @@ def _process_entry(
                 table2_source = "drive_export"
             except Exception as export_exc:
                 slog.warning(
-                    "FZ-101 表2云文档导出失败，改用表格 API 读取：%s", export_exc
+                    "FZ-101 表2云文档导出失败 data_date=%s，改用表格 API 读取：%s",
+                    data_date,
+                    export_exc,
                 )
                 _remove(tmp_table2)
                 fetch_sheet_workbook_by_date(
@@ -299,10 +347,13 @@ def _process_entry(
             break
         except Exception as exc:
             errors2.append(
-                "表2第%d次失败：%s: %s" % (attempt, type(exc).__name__, exc)
+                "表2 data_date=%s file=%s 第%d次失败：%s: %s"
+                % (data_date, raw_table2_name(), attempt, type(exc).__name__, exc)
             )
             slog.warning(
-                "FZ-101 表2下载/校验失败（第%s/%s次）：%s",
+                "FZ-101 表2下载/校验失败 data_date=%s file=%s（第%s/%s次）：%s",
+                data_date,
+                raw_table2_name(),
                 attempt,
                 attempts,
                 exc,
@@ -316,12 +367,21 @@ def _process_entry(
         return {
             "ok": False,
             "code": "download_error",
-            "message": "FZ-101 表2下载/整理失败（已重试 %s 次）：%s"
-            % (attempts, errors2[-1] if errors2 else ""),
+            "message": "FZ-101 表2下载/整理失败（data_date=%s，已重试 %s 次）：%s"
+            % (data_date, attempts, errors2[-1] if errors2 else ""),
             **_outcome_base(
                 work_dir=folder, data_date=data_date, errors=errors2
             ),
         }
+
+    slog.info(
+        "FZ-101 表2下载完成 data_date=%s source=%s sheet=%s 行数=%s 匹配=%s",
+        data_date,
+        table2_source,
+        table2_result.get("sheet"),
+        table2_result.get("row_count"),
+        table2_result.get("matched"),
+    )
 
     raw2_final = os.path.join(folder, raw_table2_name())
     replace_file(tmp_table2, raw2_final)

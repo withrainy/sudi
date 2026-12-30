@@ -65,6 +65,12 @@
   发信配置在场景内强制为 `mail.ems.com.cn` **SMTP 465 SSL / IMAP 993 SSL**，
   不信任旧内核 `build_mail` 的默认端口；旧内核/旧参数若把 SMTP 端口写成 993，
   会自动纠正为 465（否则发结果邮件会连 993 超时）。
+- 表1 看板文件下载：卡片里的链接是 `lf3-static.bytednsdoc.com` 静态文件地址，
+  下载先匿名（带浏览器 UA/Referer），只有匿名返回 401/403 才带飞书鉴权重试；
+  失败信息包含 `host`、`file`、`Server`/`Via`/`Content-Type` 与响应体片段。
+  处理日志会标出 `message_date/file_date/file=...`（表1 待下载/下载完成、
+  表2 开始处理/下载完成/导出回退），不再只有“表1/表2”。
+  卡片标注链接有效期 24 小时；自动补数窗口会尝试历史消息链接，失败按消息日逐个记录。
 - 内网收邮件：参数 `收件邮箱`（IMAP，地址/密码/imap_host 等）、`发件邮箱`（内网 SMTP，
   缺省 `10.3.15.204:25`）、`目标邮箱`；步骤码 `FZ-101-1`，壳 `OpenBrowser` 打开浏览器，
   登录服质平台后直接在同源页面用异步 fetch 调平台接口。
@@ -105,6 +111,8 @@
   直接使用 toolkit 邮件客户端 + `idempotency` + `ferry_feishu` 发送；
 - 已用仓库初版（VERSION 0.1.1）重建运行环境验证：只处理 FZ-101 摆渡邮件，
   重复运行按 `ferry_processed.json` 跳过。
+- 旧回退扫描同时兼容 ISO（`FERRY_MAIL_EARLIEST` 的 `yyyy-MM-dd`）与 RFC 邮件日期；
+  此前 ISO 解析失败会退回“今天”，导致超过当天的最早日之后摆渡邮件被误跳过。
 
 ## 旧版 sudi_rpa 内核兼容（场景注册失败修复）
 

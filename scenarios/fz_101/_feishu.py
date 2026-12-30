@@ -23,6 +23,11 @@ import requests
 FEISHU_API_BASE = "https://open.feishu.cn/open-apis"
 DEFAULT_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 180
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
 
 
 class FeishuError(RuntimeError):
@@ -210,34 +215,129 @@ class FeishuClient:
     # ------------------------------------------------------------------
     # 看板文件链接下载
     # ------------------------------------------------------------------
+    @staticmethod
+    def _response_snippet(response: Any, limit: int = 200) -> str:
+        try:
+            raw = getattr(response, "raw", None)
+            if raw is not None and hasattr(raw, "read"):
+                try:
+                    chunk = raw.read(limit, decode_content=True)
+                except TypeError:
+                    chunk = raw.read(limit)
+            else:
+                chunk = getattr(response, "content", b"") or b""
+            if isinstance(chunk, str):
+                text = chunk
+            else:
+                text = bytes(chunk[:limit]).decode("utf-8", "replace")
+            return " ".join(text.split())[:limit]
+        except Exception:
+            try:
+                text = str(getattr(response, "text", "") or "")
+                return " ".join(text.split())[:limit]
+            except Exception:
+                return ""
+
+    @classmethod
+    def _failure_detail(
+        cls, url: str, status: int, response: Any
+    ) -> str:
+        parsed = urlparse(url)
+        filename = unquote(os.path.basename(parsed.path))
+        parts = ["HTTP %s" % status]
+        if parsed.netloc:
+            parts.append("host=%s" % parsed.netloc)
+        if filename:
+            parts.append("file=%s" % filename)
+        headers = getattr(response, "headers", None) or {}
+        for key in ("Server", "Via", "Content-Type"):
+            try:
+                value = headers.get(key)
+            except Exception:
+                value = None
+            if value:
+                parts.append("%s=%s" % (key, value))
+        snippet = cls._response_snippet(response)
+        if snippet:
+            parts.append("body=%s" % snippet)
+        return " ".join(parts)
+
     def download_url(self, url: str, save_path: str, *, timeout: int = DOWNLOAD_TIMEOUT) -> str:
         folder = os.path.dirname(os.path.abspath(save_path))
         if folder:
             os.makedirs(folder, exist_ok=True)
-        try:
-            response = self._session.get(
-                url,
-                headers=self._auth_headers(),
-                timeout=timeout,
-                stream=True,
-            )
-        except Exception as exc:
-            raise FeishuError("下载看板文件失败：%s" % exc) from exc
-        status = int(getattr(response, "status_code", 0) or 0)
-        if status != 200:
-            raise FeishuError("下载看板文件失败：HTTP %s" % status)
-        try:
-            with open(save_path, "wb") as stream:
-                for chunk in response.iter_content(chunk_size=65536):
-                    if chunk:
-                        stream.write(chunk)
-        finally:
+        failures: list[str] = []
+        # 看板链接是静态文件地址；先匿名下载（带浏览器 UA），避免外网代理/
+        # CDN 因 Bearer 头拒绝。若匿名返回 401/403，再带飞书鉴权重试一次。
+        for use_auth in (False, True):
+            headers = {
+                "User-Agent": BROWSER_UA,
+                "Accept": "application/octet-stream,*/*;q=0.8",
+                "Referer": "https://www.feishu.cn/",
+            }
+            mode = "带鉴权" if use_auth else "匿名"
+            if use_auth:
+                try:
+                    headers.update(self._auth_headers())
+                except Exception as exc:
+                    failures.append("%s获取飞书 token 失败：%s" % (mode, exc))
+                    break
+            try:
+                response = self._session.get(
+                    url,
+                    headers=headers,
+                    timeout=timeout,
+                    stream=True,
+                )
+            except Exception as exc:
+                failures.append(
+                    "%s请求失败 host=%s：%s"
+                    % (mode, urlparse(url).netloc, exc)
+                )
+                continue
+            status = int(getattr(response, "status_code", 0) or 0)
+            content_type = ""
+            try:
+                content_type = str(
+                    (getattr(response, "headers", None) or {}).get(
+                        "Content-Type"
+                    )
+                    or ""
+                ).lower()
+            except Exception:
+                content_type = ""
+            if status == 200 and "text/html" not in content_type:
+                try:
+                    with open(save_path, "wb") as stream:
+                        for chunk in response.iter_content(chunk_size=65536):
+                            if chunk:
+                                stream.write(chunk)
+                finally:
+                    close = getattr(response, "close", None)
+                    if callable(close):
+                        close()
+                if not os.path.isfile(save_path) or os.path.getsize(save_path) <= 0:
+                    raise FeishuError("下载看板文件为空：%s" % save_path)
+                return save_path
+            if status == 200 and "text/html" in content_type:
+                failures.append(
+                    "%s %s（返回 HTML 而非 xlsx，可能被代理/登录页拦截）"
+                    % (mode, self._failure_detail(url, status, response))
+                )
+            else:
+                failures.append(
+                    "%s %s" % (mode, self._failure_detail(url, status, response))
+                )
             close = getattr(response, "close", None)
             if callable(close):
                 close()
-        if not os.path.isfile(save_path) or os.path.getsize(save_path) <= 0:
-            raise FeishuError("下载看板文件为空：%s" % save_path)
-        return save_path
+            if status not in (401, 403):
+                break
+        raise FeishuError(
+            "下载看板文件失败：%s（若为 HTTP 403，常见原因是外网网络/代理拦截该"
+            "下载域名，或看板卡片链接过期；卡片标注有效期24小时）"
+            % ("；".join(failures) if failures else "未知错误")
+        )
 
     # ------------------------------------------------------------------
     # Wiki 共享文档
