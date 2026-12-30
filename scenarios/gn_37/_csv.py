@@ -11,6 +11,11 @@ import os
 from decimal import Decimal, InvalidOperation
 from typing import Iterator, NamedTuple
 
+WAN = Decimal("10000")
+EXPRESS_BUSINESSES = frozenset({"特快专递", "电商标快"})
+PARCEL_BUSINESS = "快递包裹"
+OVERDUE_BUSINESSES = EXPRESS_BUSINESSES | {PARCEL_BUSINESS}
+
 
 class RawRecord(NamedTuple):
     month: str
@@ -72,3 +77,17 @@ def iter_raw_records(path: str) -> Iterator[RawRecord]:
                 business=(business or "").strip(),
                 overdue=parse_amount(overdue),
             )
+
+
+def sum_overdue_by_province(path: str) -> dict[str, Decimal]:
+    """按省汇总账期外欠费（万元）。只计特快专递/电商标快/快递包裹且欠费>0。"""
+    totals: dict[str, Decimal] = {}
+    for row in iter_raw_records(path):
+        if row.business not in OVERDUE_BUSINESSES:
+            continue
+        if row.overdue <= 0:
+            continue
+        if not row.province:
+            continue
+        totals[row.province] = totals.get(row.province, Decimal("0")) + row.overdue
+    return {province: amount / WAN for province, amount in totals.items()}

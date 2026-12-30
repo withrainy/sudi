@@ -9,13 +9,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sudi_rpa.scenarios.gn_37._csv import iter_raw_records, parse_amount, unwrap_excel_text
+from sudi_rpa.scenarios.gn_37._csv import (
+    iter_raw_records,
+    parse_amount,
+    sum_overdue_by_province,
+    unwrap_excel_text,
+)
 from sudi_rpa.scenarios.gn_37._config import config_for_entry
 from sudi_rpa.scenarios.gn_37._const import ORG_CODE
 from sudi_rpa.scenarios.gn_37._disk import (
     is_download_done,
     plan_data_dates,
+    previous_month_start,
     raw_csv_name,
+    read_previous_overdue,
     report_month_param,
     report_month_start_for_run,
     require_report_month_start,
@@ -53,13 +60,19 @@ _ROW = """
 
 
 class Gn37DownloadTest(unittest.TestCase):
-    def test_month_is_current_calendar_month(self):
+    def test_month_defaults_to_previous_calendar_month(self):
         self.assertEqual(
-            report_month_start_for_run(dt.date(2026, 12, 11)).isoformat(),
+            report_month_start_for_run(dt.date(2026, 12, 8)).isoformat(),
+            "2026-11-01",
+        )
+        self.assertEqual(previous_month_start("2026-11-01"), "2026-10-01")
+        self.assertEqual(
+            report_month_start_for_run(dt.date(2027, 1, 8)).isoformat(),
             "2026-12-01",
         )
-        self.assertEqual(report_month_param("2026-12-01"), "2026-12")
-        self.assertEqual(raw_csv_name("2026-12-01"), "12月大客户欠费账龄分析月报00000100.csv")
+        self.assertEqual(previous_month_start("2026-12-01"), "2026-11-01")
+        self.assertEqual(report_month_param("2026-11-01"), "2026-11")
+        self.assertEqual(raw_csv_name("2026-11-01"), "11月大客户欠费账龄分析月报00000100.csv")
 
     def test_manual_date_must_be_month_start(self):
         with self.assertRaises(ValueError):
@@ -138,6 +151,13 @@ class Gn37DownloadTest(unittest.TestCase):
             with open(os.path.join(folder, "downloaded.flag"), "w", encoding="utf-8") as handle:
                 handle.write("ok\n")
             self.assertTrue(is_download_done(config.work_dir, month))
+            self.assertEqual(plan_data_dates(config), [month])
+            prev = previous_month_start(month)
+            prev_dir = os.path.join(config.work_dir, prev)
+            os.makedirs(prev_dir)
+            with open(os.path.join(prev_dir, raw_csv_name(prev)), "w", encoding="utf-8") as handle:
+                handle.write("统计月份,省份,业务,账期外欠费\n")
+                handle.write("2026-10,北京,特快专递,1\n")
             self.assertEqual(plan_data_dates(config), [])
             manual = config_for_entry(
                 "intranet",
@@ -169,6 +189,29 @@ class Gn37DownloadTest(unittest.TestCase):
         self.assertEqual(rows[0].business, "特快专递")
         self.assertEqual(rows[0].overdue, parse_amount("59331458.45"))
         self.assertEqual(unwrap_excel_text('="20110070"'), "20110070")
+
+    def test_previous_overdue_sums_report_minus_one_month(self):
+        body = (
+            "统计月份,客户编码,省份,业务,账期外欠费\n"
+            "202610,C1,上海,特快专递,20000\n"
+            "202610,C2,上海,电商标快,10000\n"
+            "202610,C3,上海,快递包裹,50000\n"
+            "202610,C4,上海,其他,90000\n"
+            "202610,C5,北京,特快专递,0\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            config = config_for_entry("intranet", {"基础文件夹路径": tmp})
+            prev_dir = os.path.join(config.work_dir, "2026-10-01")
+            os.makedirs(prev_dir)
+            path = os.path.join(prev_dir, raw_csv_name("2026-10-01"))
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(body)
+            totals = read_previous_overdue(config.work_dir, "2026-11-01")
+            self.assertEqual(totals["上海"], parse_amount("8"))
+            self.assertNotIn("北京", totals)
+            self.assertEqual(sum_overdue_by_province(path)["上海"], parse_amount("8"))
+            with self.assertRaises(FileNotFoundError):
+                read_previous_overdue(config.work_dir, "2026-12-01")
 
     def test_recorded_har_first_row(self):
         har = Path(__file__).resolve().parents[4] / "37-GN" / "GN37" / "10.4.188.14down.har"
