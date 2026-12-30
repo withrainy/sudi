@@ -116,6 +116,28 @@ def family_dir(work_dir: str, family: str) -> str:
     raise ValueError("GN-96 未知报表族：%r" % (family,))
 
 
+def month_output_dir(work_dir: str, data_date: str) -> str:
+    """按报告月隔离的业务文件目录：``{work_dir}/{yyyy-MM}``。"""
+    return os.path.join(work_dir, report_month_param(data_date))
+
+
+def family_month_dir(
+    work_dir: str, family: str, data_date: str
+) -> str:
+    """按「报表族 / 报告月」隔离的业务文件目录。"""
+    return os.path.join(
+        family_dir(work_dir, family), report_month_param(data_date)
+    )
+
+
+def agree_month_dir(work_dir: str, data_date: str) -> str:
+    return family_month_dir(work_dir, "agree", data_date)
+
+
+def trend_month_dir(work_dir: str, data_date: str) -> str:
+    return family_month_dir(work_dir, "trend", data_date)
+
+
 STATE_DIR_NAME = ".state"
 
 
@@ -141,7 +163,7 @@ def table_file_name(spec: TableSpec, data_date: str) -> str:
 
 def table_path(work_dir: str, spec: TableSpec, data_date: str) -> str:
     return os.path.join(
-        family_dir(work_dir, spec.family),
+        family_month_dir(work_dir, spec.family, data_date),
         table_file_name(spec, data_date),
     )
 
@@ -306,6 +328,14 @@ def clear_scene_outputs(work_dir: str, data_date: str) -> None:
                 os.remove(candidate)
             except OSError:
                 pass
+    for folder_path in {
+        os.path.dirname(path) for path in table_paths(work_dir, data_date)
+    }:
+        try:
+            if os.path.isdir(folder_path) and not os.listdir(folder_path):
+                os.rmdir(folder_path)
+        except OSError:
+            pass
     folder = state_dir(work_dir, data_date)
     if os.path.isdir(folder):
         for name in ("ready.flag", "processed.flag", "downloaded.flag"):

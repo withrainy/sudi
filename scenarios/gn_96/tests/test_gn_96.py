@@ -159,8 +159,9 @@ class TestDatesAndPlan(unittest.TestCase):
         self.assertEqual(DEMAND, "GN-96")
         self.assertEqual(STEP_CODES["GN-96"], "intranet")
         self.assertEqual(STEP_CODES["GN-96-1"], "intranet")
+        self.assertEqual(STEP_CODES["GN-96-2"], "margin")
         self.assertEqual(resolve_entry_nums(1), "intranet")
-        self.assertIsNone(resolve_entry_nums(2))
+        self.assertEqual(resolve_entry_nums(2), "margin")
         self.assertEqual(PAGE_LOAD_TIMEOUT_SEC, 300)
 
     def test_default_report_month_is_previous_month(self):
@@ -224,6 +225,30 @@ class TestDatesAndPlan(unittest.TestCase):
                     "CRM客户明细表",
                     "客户收入趋势分析表下载",
                 ),
+            )
+            self.assertEqual(
+                os.path.dirname(
+                    table_path(
+                        config.work_dir, AGREE_SPECS[0], "2026-11-01"
+                    )
+                ),
+                os.path.join(agree_dir(config.work_dir), "2026-11"),
+            )
+            self.assertEqual(
+                os.path.dirname(
+                    table_path(
+                        config.work_dir, AGREE_SPECS[6], "2026-11-01"
+                    )
+                ),
+                os.path.join(agree_dir(config.work_dir), "2026-11"),
+            )
+            self.assertEqual(
+                os.path.dirname(
+                    table_path(
+                        config.work_dir, TREND_SPECS[0], "2026-12-01"
+                    )
+                ),
+                os.path.join(trend_dir(config.work_dir), "2026-12"),
             )
 
     def test_plan_ready_skips_and_manual_forces(self):
@@ -668,6 +693,8 @@ class TestHandlerAndMail(unittest.TestCase):
             self.assertIn("不附带文件", body)
             self.assertIn(agree_dir(root), body)
             self.assertIn(trend_dir(root), body)
+            self.assertIn(os.path.join(agree_dir(root), "2026-11"), body)
+            self.assertIn(os.path.join(trend_dir(root), "2026-11"), body)
             self.assertIn(
                 "寄递业务协议客户交寄情况表_快包_202611.xlsx", body
             )

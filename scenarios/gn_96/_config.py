@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, MutableMapping
+from typing import TYPE_CHECKING, Any, Mapping, MutableMapping
 
 from sudi_rpa.flow_params import (
     LOGIN_SESSION_KEY,
@@ -16,6 +16,9 @@ from sudi_rpa.flow_params import (
 )
 from sudi_rpa.platforms.crm.const import HOME_PAGE
 from sudi_rpa.scenarios.gn_96._disk import output_root_for_base
+
+if TYPE_CHECKING:
+    from sudi_rpa.scenarios.gn_96._margin_config import MarginConfig
 
 
 @dataclass
@@ -55,10 +58,20 @@ def _parse_data_dates(params: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(out)
 
 
-def config_for_entry(entry: str, params: Mapping[str, Any]) -> IntranetConfig:
+def config_for_entry(
+    entry: str, params: Mapping[str, Any]
+) -> "IntranetConfig | MarginConfig":
     entry = (entry or "").strip().lower()
+    if entry == "margin":
+        from sudi_rpa.scenarios.gn_96._margin_config import (
+            margin_config_for_entry,
+        )
+
+        return margin_config_for_entry(entry, params)
     if entry != "intranet":
-        raise ValueError("GN-96 仅支持入口 intranet，收到 %r" % entry)
+        raise ValueError(
+            "GN-96 仅支持入口 intranet / margin，收到 %r" % entry
+        )
     base = str(params.get("基础文件夹路径") or "").strip()
     wd = output_root_for_base(base)
     root = base or wd

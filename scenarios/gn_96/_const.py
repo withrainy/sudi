@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""GN-96（登记册 478-GN）国内业务客户变动情况监控 —— 本期只做 GN96-1。
+"""GN-96（登记册 478-GN）国内业务客户变动情况监控 —— GN96-1（CRM 客户明细表下载）。
 
 GN96-1 =「CRM 客户明细表下载」：
 
@@ -14,23 +14,24 @@ crmStaffCode / orgId 及其大写形式）在登录后从 CRM sessionStorage.USE
 
 按业务要求：
 * 「异常邮件预警」（需求 4.1）忽略，不实现预警邮件；
-* GN96-2「边际贡献客户明细报表」不在本期范围内。
+* GN96-2「边际贡献客户明细报表」的常量在 ``_margin_const.py``。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 DEMAND = "GN-96"
-ENTRY_NAMES = ("intranet",)
+ENTRY_NAMES = ("intranet", "margin")
 
 STEP_CODES: dict[str, str] = {
     "GN-96": "intranet",
     # GN96 拆成 -1（CRM 客户明细表下载）与 -2（边际贡献客户明细报表）；
-    # 本期只接入 -1，显式登记便于壳侧直接传 -1 步骤码（-2 尚未实现）。
+    # 两个部分各自显式登记，便于壳侧直接传对应步骤码。
     "GN-96-1": "intranet",
+    "GN-96-2": "margin",
 }
 
-NEEDS_BROWSER_ENTRIES = frozenset({"intranet"})
+NEEDS_BROWSER_ENTRIES = frozenset({"intranet", "margin"})
 SCENE_NAME = "CRM客户明细表下载"
 
 # 月报：仅本期报告月（默认上一个月）
@@ -221,6 +222,7 @@ MAIL_BODY = (
 
 SIDE_BY_NUM: dict[int, str] = {
     1: "intranet",
+    2: "margin",
 }
 
 BIZ_BY_SIDE_NUM: dict[int, dict[int, str]] = {}

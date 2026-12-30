@@ -17,13 +17,13 @@ from sudi_rpa.scenarios.gn_96._const import (
     TREND_SPECS,
 )
 from sudi_rpa.scenarios.gn_96._disk import (
-    agree_dir,
+    agree_month_dir,
     missing_tables,
     report_period_label,
     state_dir,
     table_file_name,
     tables_complete,
-    trend_dir,
+    trend_month_dir,
 )
 from sudi_rpa.scenarios.gn_96._export import export_tables
 
@@ -93,8 +93,14 @@ class Gn96Handler(HandlerBase):
                 self._work_root(),
             )
             return "skipped"
-        os.makedirs(agree_dir(self._work_root()), exist_ok=True)
-        os.makedirs(trend_dir(self._work_root()), exist_ok=True)
+        os.makedirs(
+            agree_month_dir(self._work_root(), self.data_date),
+            exist_ok=True,
+        )
+        os.makedirs(
+            trend_month_dir(self._work_root(), self.data_date),
+            exist_ok=True,
+        )
         saved = export_tables(self.data_date, self._work_root())
         slog.info("GN-96 下载完成 file_count=%d", len(saved))
         return "success"
@@ -147,8 +153,8 @@ class Gn96Handler(HandlerBase):
             total=len(TABLE_SPECS),
             agree_count=len(AGREE_SPECS),
             trend_count=len(TREND_SPECS),
-            agree_dir=agree_dir(root),
-            trend_dir=trend_dir(root),
+            agree_dir=agree_month_dir(root, self.data_date),
+            trend_dir=trend_month_dir(root, self.data_date),
             agree_lines=_numbered_lines(AGREE_SPECS, self.data_date),
             trend_lines=_numbered_lines(TREND_SPECS, self.data_date),
         )
